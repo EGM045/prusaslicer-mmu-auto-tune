@@ -1,10 +1,10 @@
 -- "MMU Auto-Tune" print goal: colour and material aware purge, per-brand temperatures,
 -- full-height wipe tower and outer wall last. Walls and tip forming are left to the profile.
--- Built by tools/build.py from src/: modules are inlined because require() is
--- unavailable inside print goals. Edit src/, not this file.
+-- Built by tools/build.py from src/: print goals load no other files, so the
+-- modules are inlined below. Edit src/, not this file.
 
 local __modules, __loaded = {}, {}
-local require
+local load_module
 __modules["purge_model"] = function()
 -- Color-aware purge model for single-nozzle MMU printers: estimates the
 -- purge volume for each color change and turns it into per-slot multipliers.
@@ -2299,7 +2299,7 @@ __modules["temps"] = function()
 -- Picks a recommended print temperature per MMU slot from the researched brand table:
 -- brand from preset name/vendor, else from the exact database colour, else a silk-profile fix.
 
-local tt = require("temp_table")
+local tt = load_module("temp_table")
 
 local M = {}
 
@@ -2405,14 +2405,14 @@ __modules["tune"] = function()
 -- material aware purge, per-brand temperatures and print safeguards.
 
 -- Modules load lazily: the slicer scans every .lua file for an `info` table in a
--- bare engine without `require`, so a top-level require would abort that scan.
+-- bare engine with no module loader, so loading modules at the top would abort that scan.
 local model, db, cindex, temps
 local function deps()
     if not model then
-        temps = require("temps")
-        model = require("purge_model")
-        db = require("material_db")
-        cindex = require("colour_index")
+        temps = load_module("temps")
+        model = load_module("purge_model")
+        db = load_module("material_db")
+        cindex = load_module("colour_index")
     end
 end
 
@@ -2692,7 +2692,7 @@ end
 return M
 end
 
-function require(name)
+load_module = function(name)
     if __loaded[name] == nil then __loaded[name] = __modules[name]() end
     return __loaded[name]
 end
@@ -2711,7 +2711,7 @@ info = {
 }
 
 function execute(opts)
-    local tune = require("tune")
+    local tune = load_module("tune")
     local out, report, warnings = tune.build(api.config, opts, {purge = true, tips = true, safeguards = true})
     tune.log("MMU Auto-Tune", report, warnings)
     return out

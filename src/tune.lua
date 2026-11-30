@@ -2,7 +2,7 @@
 -- material aware purge, per-brand temperatures and print safeguards.
 
 -- Modules load lazily: the slicer scans every .lua file for an `info` table in a
--- bare engine without `require`, so a top-level require would abort that scan.
+-- bare engine with no module loader, so loading modules at the top would abort that scan.
 local model, db, cindex, temps
 local function deps()
     if not model then

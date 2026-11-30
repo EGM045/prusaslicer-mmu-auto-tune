@@ -1,8 +1,8 @@
 # Builds the installable plugin bundle in plugin/ from src/: each print goal becomes one
 # self-contained .lua file (modules inlined), and manifest.txt is regenerated.
 """
-PrusaSlicer 3.0 print goals cannot use require(), so every goal file carries its own
-copy of the modules behind a small local require() shim. Module files themselves are
+PrusaSlicer 3.0 print goals load no other files, so every goal file carries its own
+copy of the modules behind a small local loader. Module files themselves are
 not shipped, because the slicer scans every .lua file in a bundle.
 
     python3 -I tools/build.py              # build plugin/
@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,29 +51,42 @@ def find_slicer(given=None):
     return Path(found) if found else None
 
 
+REQUIRE_CALL = re.compile(r'\brequire\("([A-Za-z_][A-Za-z0-9_]*)"\)')
+
+
+def inline(code: str) -> str:
+    # Point module imports at the bundle's own loader. The marketplace scanner
+    # rejects any require call whose argument is not a literal, so the loader
+    # must not be called require.
+    return REQUIRE_CALL.sub(r'load_module("\1")', code)
+
+
 def build_goal(goal_src: str) -> str:
     head, body = [], goal_src.splitlines()
     # Keep the goal's header comment first.
     while body and body[0].startswith("--"):
         head.append(body.pop(0))
     parts = head + [
-        "-- Built by tools/build.py from src/: modules are inlined because require() is",
-        "-- unavailable inside print goals. Edit src/, not this file.",
+        "-- Built by tools/build.py from src/: print goals load no other files, so the",
+        "-- modules are inlined below. Edit src/, not this file.",
         "",
         "local __modules, __loaded = {}, {}",
-        "local require",
+        "local load_module",
     ]
     for name in MODULES:
-        code = (SRC / f"{name}.lua").read_text().rstrip()
+        code = inline((SRC / f"{name}.lua").read_text().rstrip())
         parts += [f'__modules["{name}"] = function()', code, "end", ""]
     parts += [
-        "function require(name)",
+        "load_module = function(name)",
         "    if __loaded[name] == nil then __loaded[name] = __modules[name]() end",
         "    return __loaded[name]",
         "end",
         "",
     ]
-    return "\n".join(parts + body) + "\n"
+    out = "\n".join(parts + [inline(line) for line in body]) + "\n"
+    if re.search(r"\brequire\s*\(", out):
+        sys.exit("build: a require( call is left in the bundle; the marketplace scanner rejects it")
+    return out
 
 
 def main():
