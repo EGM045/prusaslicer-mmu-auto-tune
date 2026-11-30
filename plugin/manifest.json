@@ -9,6 +9,6 @@
 	"author": "db635fe0-e513-4d68-923e-4716f97fbe5a",
 	"repo": "https://github.com/EGM045/prusaslicer-mmu-auto-tune",
 	"required_apis": {
-		"print.print_mode": "1.0.0"
+		"project.plugin": "1.0.0"
 	}
 }
