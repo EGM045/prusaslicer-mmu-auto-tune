@@ -29,7 +29,7 @@ It's a print goal for PrusaSlicer 3.0 and the Prusa MMU3: one click to turn it o
 | Setting | Default | When to change it |
 |---|---|---|
 | Purge strength (%) | 100 | Colours bleed: 125. Clean prints, want less waste: 80. |
-| Unused slots | 0 | Loaded slots the print doesn't use, e.g. `45` for slots 4 and 5. Keeps them from raising the purge. |
+| Unused slots | 0 | Slots loaded in your MMU that this print doesn't use. Their colour would otherwise raise the purge. Type every unused slot as one number: `5` for slot 5, `45` for slots 4 and 5, `345` for slots 3, 4 and 5. |
 | Tip test | 0 | Leave at 0 unless your filament tips string. See [Tips](#stringy-tips). |
 
 ## What it changes
