@@ -5,8 +5,8 @@
 	"category": "Utilities",
 	"license": "MIT",
 	"min_slicer_version": "3.0.0-alpha13",
-	"version": "2.1.1",
-	"author": "MMU-Auto-Tune",
+	"version": "2.2.0",
+	"author": "db635fe0-e513-4d68-923e-4716f97fbe5a",
 	"repo": "https://github.com/EGM045/prusaslicer-mmu-auto-tune",
 	"required_apis": {
 		"print.print_mode": "1.0.0"

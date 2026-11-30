@@ -20,19 +20,6 @@ It's a print goal for PrusaSlicer 3.0 and the Prusa MMU3: one click to turn it o
 2. In PrusaSlicer: **Plugins → Show user plugins folder**, and unzip the download there.
 3. **Plugins → Rescan plugins**.
 
-<details>
-<summary>Or use Plugins → Install plugin bundle</summary>
-
-PrusaSlicer only installs signed bundles from authors it trusts, so this takes one extra step the first time:
-
-1. Download `MMU-Auto-Tune.pem` from the release and copy it into PrusaSlicer's `authorized_authors` folder (create it if missing):
-   - macOS: `~/Library/Application Support/PrusaSlicer3-dev/authorized_authors/`
-   - Windows: `%APPDATA%\PrusaSlicer3-dev\authorized_authors\`
-   - Linux: `~/.config/PrusaSlicer3-dev/authorized_authors/`
-2. **Plugins → Install plugin bundle** and pick `mmu-auto-tune-<version>-signed.zip`.
-
-</details>
-
 ## Use
 
 1. In PrusaSlicer, set each MMU slot's colour to the filament that's actually loaded. This is what the purge is based on.
