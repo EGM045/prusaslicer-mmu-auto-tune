@@ -1,0 +1,201 @@
+# Filament profile table — sources
+
+Companion to `filament_profiles.json`. Researched 2026-11-29 for a Core One + MMU3 with a 0.4 standard (non-HF) nozzle. Every row in the JSON has a `sources` list of IDs; the IDs are expanded below.
+
+## How the recommended numbers were picked
+
+- **Prusa's own Core One profiles run PLA hot: 220 print, 230 first layer.** A Prusa forum moderator explains this is because the MK4S and Core One print faster ([PS_HOT]). Vendor windows and slower-printer users mostly sit at 200-215.
+- **For PLA I used a quality-leaning 215 print / 220 first layer.** This applies when the vendor window is about 190-230, and the value stays inside the vendor max.
+- **Some PLAs got 220 / 225.** These are matte, silk and high-flow PLAs whose window is 210-240.
+- **First layer is +5 over print temp for PLA.** Prusa uses +10.
+- **PETG follows Prusa's Core One choice of print = first layer.** The value is capped at the vendor max.
+- **Beds are the Prusa Core One values: 60 PLA, 85 PETG, 110 ASA/ABS.** They are lowered where the vendor max is lower.
+- **Bambu's 35-45 C PLA beds are for Bambu cool/textured plates.** They are not right for Prusa PEI sheets.
+- **`prusa_coreone_profile_temps` records Prusa's tuned value where a brand profile exists.** Use it as the 'hot end' of the safe range.
+- **The OrcaSlicer ranges of 190-240 for PLA mostly come from Orca's base files, not from the vendor.** Vendor ranges come from the vendor sources listed.
+- **MMU:** the Core One MMU3 uses the same `@COREONE` filament profiles; their compatibility includes `COREONEMMU3` ([PS]). Users with stringy tips fix them with cooler ramming (about -5 C), more cooling moves, dry filament, or an open door ([MMU_TIPS], [MMU_C1], [MMU_TEMPS]).
+
+## Inland notes
+
+- **Who makes Inland filament: unverified.** Micro Center calls Inland a house brand using NatureWorks Ingeo resin ([MC_INLAND]).
+- **Claims that it is Polymaker and/or eSUN are second-hand forum posts.** They come from Micro Center staff via Bambu forum users, and the split reportedly changes with vintage ([F_INLAND_SILK_BBL], [F_XREF], [F_INGEO]).
+- **I found no published Inland hex codes or TDS to match against Panchroma.**
+- **The temperature windows are consistent with the claims:**
+  - Inland PLA Basic is 190-230, the same as Polymaker PolyLite/Panchroma.
+  - Inland PLA+ is 205-225, the same as the 2019 eSUN PLA+ TDS.
+- **Micro Center and Polymaker pages blocked automated fetching (403/429).** Inland numbers come from search-result snippets of the listed Micro Center/Newegg product pages and from SimplyPrint's Inland pages.
+
+## Sources per entry
+
+- **Inland PLA Basic** (medium): [MC_BASIC], [SP_INLAND], [PM_BASIC], [ORCA_PM], [PS], [F_XREF], [F_INLAND_SILK_BBL], [F_INGEO]
+- **Inland PLA (standard, 'Inland PLA')** (medium): [MC_PLA], [SP_INLAND], [F_INLAND_MMU2], [F_INLAND_MK3], [MC_INLAND]
+- **Inland PLA+** (medium): [MC_PLAPLUS], [SP_INLAND], [F_INLANDPLUS_MK3S], [F_INLANDPLUS_MK4], [F_INLANDPLUS_STRING], [ESUN_2019], [ESUN_MMU]
+- **Inland Silk PLA** (medium): [MC_SILK], [SP_INLAND], [PS], [F_INLAND_SILK_BBL]
+- **Inland PETG** (medium): [MC_PETG], [MC_PETG_FAQ], [F_INLAND_BBL], [PS]
+- **Inland PETG+** (low): [MC_PETGPLUS], [SP_INLAND]
+- **Inland High Speed PLA** (low): [MC_HS], [SP_INLAND]
+- **Inland Matte PLA** (low): [MC_MATTE]
+- **Prusament PLA** (high): [PRU_PLA], [PS], [PRU_TDS_FORUM], [PKB_PLA]
+- **Prusament PLA Blend** (medium): [PRU_BLEND], [PS]
+- **Prusament PLA High Speed** (high): [PRU_HS], [PS]
+- **Prusament PETG** (high): [PRU_PETG], [PS], [PKB_PETG]
+- **Prusament ASA** (high): [PRU_ASA], [PS], [PKB_ASA]
+- **Prusament PCTG** (low): [PRU_LIST], [PS]
+- **Polymaker PolyTerra PLA (now Panchroma Matte)** (medium): [PM_MATTE], [PM_RENAME], [PS], [ORCA_PM], [MMU_TIPS]
+- **Polymaker PolyLite PLA** (medium): [PM_POLYLITE], [ORCA_PM]
+- **Polymaker Panchroma Basic PLA** (medium): [PM_BASIC], [ORCA_PM]
+- **Polymaker Panchroma Satin PLA (ex-PolyTerra PLA+)** (medium): [PM_SATIN], [ORCA_PM]
+- **Polymaker Panchroma Silk PLA (ex-PolyLite Silk)** (medium): [PM_SILK], [ORCA_PM], [PS]
+- **Polymaker PolyLite PETG** (medium): [PM_PETG], [ORCA_PM], [PS]
+- **eSUN PLA+** (high): [ESUN_PLAPLUS], [ESUN_2019], [ESUN_PLAPLUS_TOWER], [ORCA_ESUN], [ESUN_MMU]
+- **eSUN PLA Basic** (low): [ESUN_BASIC], [ORCA_ESUN]
+- **eSUN eSilk PLA** (low): [ESUN_OLD], [PS]
+- **eSUN PETG** (medium): [ESUN_2019], [ESUN_PETG], [ORCA_ESUN]
+- **Elegoo PLA** (medium): [EL_PLA], [ORCA_EL], [PS]
+- **Elegoo PLA+ (PLA PRO)** (medium): [EL_PLAPLUS], [ORCA_EL]
+- **Elegoo Rapid PLA+** (medium): [EL_RAPID], [ORCA_EL], [PS]
+- **Elegoo PETG** (medium): [EL_PETG], [ORCA_EL], [PS]
+- **SUNLU PLA** (medium): [SUN_PLA], [PS]
+- **SUNLU PLA+** (low): [ORCA_SUN]
+- **SUNLU PLA+ 2.0** (medium): [SUN_PLA2], [ORCA_SUN], [PS]
+- **SUNLU Silk PLA (Silk PLA+)** (low): [SUN_SILK], [ORCA_SUN]
+- **SUNLU PETG** (medium): [SUN_PETG], [ORCA_SUN], [PS]
+- **Overture PLA** (medium): [OV_PLA], [PS], [ORCA_OV]
+- **Overture PLA+ (PLA Pro / Professional)** (medium): [OV_PRO], [OV_PRO_F], [ORCA_OV]
+- **Overture Matte PLA** (medium): [OV_MATTE], [OV_MATTE_MMU], [ORCA_OV]
+- **Overture PETG** (medium): [OV_PETG], [PS]
+- **Hatchbox PLA** (medium): [HB_OFD], [HB_AMZ], [PKB_TABLE], [PS], [HB_COMM]
+- **Hatchbox PETG** (low): [HB_OFD]
+- **Bambu Lab PLA Basic** (medium): [BBL_BASIC], [ORCA_BBL]
+- **Bambu Lab PLA Matte** (medium): [BBL_MATTE], [BBL_MATTE_F], [ORCA_BBL]
+- **Bambu Lab PLA Silk+** (medium): [BBL_SILKP], [ORCA_BBL], [PS]
+- **Bambu Lab PETG HF** (medium): [BBL_PETGHF], [BBL_PETGHF_F], [ORCA_BBL]
+- **JAYO PLA** (low): [JAYO_MFR], [JAYO_OFD], [ORCA_JAYO]
+- **JAYO PLA+** (low): [JAYO_OFD]
+- **JAYO Silk PLA** (low): [JAYO_OFD]
+- **JAYO PETG** (low): [JAYO_MFR], [JAYO_OFD], [ORCA_JAYO]
+- **Creality Hyper PLA** (medium): [CR_OFD], [CR_ORCA], [CR_STORE]
+- **Amazon Basics PLA** (medium): [AMZ_PLA], [PS]
+- **Amazon Basics PETG** (low): [AMZ_PETG]
+- **MatterHackers Build Series PLA** (medium): [MH_PLA]
+- **MatterHackers Build Series PETG** (medium): [MH_PETG]
+- **Atomic Filament PLA** (low): [ATOM_OFD]
+- **Atomic Filament PETG** (low): [ATOM_OFD]
+- **Protopasta HTPLA / PLA** (medium): [PP_GS], [PP_TDS], [PP_MK3]
+- **Protopasta Matte Fiber HTPLA** (low): [PP_MATTE]
+- **Generic PLA** (high): [PKB_PLA], [PKB_TABLE], [PS], [ORCA_GEN], [PS_HOT]
+- **Generic Silk PLA** (medium): [SILK_NUM], [SILK_FB], [PS], [ORCA_GEN]
+- **Generic Matte PLA** (medium): [MATTE_ECON], [OV_MATTE], [BBL_MATTE], [ORCA_GEN]
+- **Generic High Speed PLA** (medium): [PRU_HS], [CR_ORCA], [ORCA_GEN], [PS]
+- **Generic PLA+** (medium): [ESUN_PLAPLUS], [OV_PRO], [EL_PLAPLUS], [SUN_PLA2]
+- **Generic PETG** (high): [PKB_PETG], [PKB_TABLE], [PS], [ORCA_GEN]
+- **Generic PCTG** (medium): [PCTG_3DF], [PCTG_F], [PS], [ORCA_GEN]
+- **Generic ASA** (high): [PKB_ASA], [PKB_TABLE], [PRU_ASA], [PS], [ORCA_GEN]
+- **Generic ABS** (high): [PS], [PKB_TABLE], [ORCA_GEN]
+- **Generic TPU 95A** (medium): [PS]
+
+## Source key
+
+- **[AMZ_PETG]** https://3dprintingindustry.com/?p=138969
+- **[AMZ_PLA]** https://all3dp.com/2/amazonbasics-pla-3d-printer-filament-review/
+- **[ATOM_OFD]** https://raw.githubusercontent.com/OpenFilamentCollective/open-filament-database/main/data/atomic_filament/ (PLA/pla, PETG/petg)
+- **[BBL_BASIC]** https://cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PLA_Basic_Technical_Data_Sheet.pdf
+- **[BBL_MATTE]** https://cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PLA_Matte_Technical_Data_Sheet.pdf
+- **[BBL_MATTE_F]** https://forum.bambulab.com/t/pla-matte-layer-adhesion/21090 ; https://forum.bambulab.com/t/bl-pla-matte-black-really-weak-layer-bonding/112806
+- **[BBL_PETGHF]** https://cdn.shopify.com/s/files/1/0584/7236/6216/files/Bambu_PETG_HF_Technical_Data_Sheet.pdf
+- **[BBL_PETGHF_F]** https://forum.bambulab.com/t/your-experience-with-petg-hf/98058
+- **[BBL_SILKP]** https://cdn.shopify.com/s/files/1/0584/7236/6216/files/Bambu_PLA_Silk__Technical_Data_Sheet.pdf ; https://eu.store.bambulab.com/en/products/pla-silk-upgrade
+- **[CR_OFD]** https://raw.githubusercontent.com/OpenFilamentCollective/open-filament-database/main/data/creality/PLA/hyper_pla/filament.json
+- **[CR_ORCA]** https://raw.githubusercontent.com/SoftFever/OrcaSlicer/main/resources/profiles/Creality/filament/Hyper%20PLA%20%40Ender-3%20V3%20KE-all.json
+- **[CR_STORE]** https://store.creality.com/products/hyper-series-pla-3d-printing-filament-1kg
+- **[EL_PETG]** https://simplyprint.io/filaments/elegoo/petg
+- **[EL_PLA]** https://simplyprint.io/filaments/elegoo/pla
+- **[EL_PLAPLUS]** https://simplyprint.io/filaments/elegoo/pla-plus ; https://eu.elegoo.com/products/pla-pro-filament-1-75mm-colored-2kg
+- **[EL_RAPID]** https://simplyprint.io/filaments/elegoo/rapid-pla-plus ; https://makerworld.com/models/1125246
+- **[ESUN_2019]** https://matterhackers.com/r/oqRtJt
+- **[ESUN_BASIC]** https://simplyprint.io/filaments/esun-3d/pla-basic
+- **[ESUN_MMU]** https://forum.prusa3d.com/forum/original-prusa-i3-mmu2s-mmu2-how-do-i-print-this-printing-help/anyone-perfect-esun-pla-setting-profiles-the-clear-natural-is-driving-me-crazy-with-strings
+- **[ESUN_OLD]** https://cdn.shopify.com/s/files/1/1745/6181/files/eSUN_3D_Printing_Filament_Datasheet.pdf
+- **[ESUN_PETG]** https://www.esun3d.com/uploads/PETG-Basic-TDS21.pdf (now 404; seen in search snippet)
+- **[ESUN_PLAPLUS]** https://www.esun3d.com/uploads/eSUN_PLA+-Refilament-Filament_TDS_V4.0.pdf ; https://filamentsettings.pages.dev/filament/esun-pla-plus/
+- **[ESUN_PLAPLUS_TOWER]** https://zbotic.in/esun-pla-plus-filament-review/
+- **[F_INGEO]** https://groups.google.com/g/3d-printing-tips--tricks/c/-9ILU4Cfwmg
+- **[F_INLANDPLUS_MK3S]** https://forum.prusa3d.com/forum/original-prusa-i3-mk3s-mk3-general-discussion-announcements-and-releases/inland-pla-and-pla-profiles
+- **[F_INLANDPLUS_MK4]** https://forum.prusa3d.com/forum/english-forum-original-prusa-i3-mk4-how-do-i-print-this-printing-help/is-this-a-normal-amount-of-stringing/
+- **[F_INLANDPLUS_STRING]** https://forum.prusa3d.com/forum/original-prusa-i3-mk3s-mk3-how-do-i-print-this-printing-help/inland-pla-stringy/
+- **[F_INLAND_BBL]** https://forum.bambulab.com/t/inland-pla-settings/80633
+- **[F_INLAND_MK3]** https://forum.prusa3d.com/forum/original-prusa-i3-mk3s-mk3-assembly-and-first-prints-troubleshooting/bad-top-layers-when-printing-large-surface/
+- **[F_INLAND_MMU2]** https://forum.prusa3d.com/forum/original-prusa-i3-mmu2s-mmu2-general-discussion-announcements-and-releases/work-in-progress-mmu2-inland-pla-profile/
+- **[F_INLAND_SILK_BBL]** https://forum.bambulab.com/t/beware-inland-brand-microcenter-silk-pla/108737
+- **[F_XREF]** https://forum.bambulab.com/t/filament-manufacturer-brand-cross-reference/256819
+- **[HB_AMZ]** https://amzn.to/2Rp0652 (search snippet only)
+- **[HB_COMM]** https://3dpros.com/filament/hatchbox-pla
+- **[HB_OFD]** https://raw.githubusercontent.com/OpenFilamentCollective/open-filament-database/main/data/hatchbox/ (PLA/pla, PETG/petg filament.json)
+- **[JAYO_MFR]** https://jayo3d.com/products/5kg-large-spool-pla-pla-and-pla-matte-3d-printer-filament (search snippet; page 429)
+- **[JAYO_OFD]** https://raw.githubusercontent.com/OpenFilamentCollective/open-filament-database/main/data/jayo/
+- **[MATTE_ECON]** https://filaments.ca/pages/econofil-pla-matte-filament-print-settings
+- **[MC_BASIC]** https://microcenter.com/quickView/693160/inland-175mm-pla-basic-3d-printer-filament-2-pack-%E2%80%93-white ; https://www.newegg.com/p/298-00N0-001T2
+- **[MC_HS]** https://www.microcenter.com/quickView/668637/inland-175mm-pla-high-speed-3d-printer-filament-10-kg-(22-lbs)-cardboard-spool-red
+- **[MC_INLAND]** https://www.microcenter.com/site/products/inland-filament.aspx
+- **[MC_MATTE]** https://www.microcenter.com/quickView/660575/inland-matte-pla-filament-175mm-black-3d-printer-filament,-1kg-spool
+- **[MC_PETG]** https://www.microcenter.com/product/503781/175mm-yellow-petg-3d-printer-filament---1kg-spool-(22-lbs)
+- **[MC_PETGPLUS]** https://simplyprint.io/filaments/inland/petg-plus
+- **[MC_PETG_FAQ]** https://www.microcenter.com/tech_center/article/11019/petg-filament-frequently-asked-questions
+- **[MC_PLA]** https://www.microcenter.com/product/512138/index.html ; https://www.microcenter.com/product/638639/index.html
+- **[MC_PLAPLUS]** https://www.microcenter.com/product/611534/inland ; https://www.newegg.com/p/298-00NK-000P4
+- **[MC_SILK]** https://www.microcenter.com/quickView/660577/inland-175mm-black-silk-pla-3d-printer-filament-1kg-spool-(22-lbs) ; https://www.microcenter.com/product/623234/-
+- **[MH_PETG]** https://www.matterhackers.com/store/c/mh-build-series-petg
+- **[MH_PLA]** https://www.matterhackers.com/store/c/mh-build-series-pla
+- **[MMU_C1]** https://forum.prusa3d.com/forum/original-prusa-i3-mmu3-assembly-and-first-prints-troubleshooting/core-one-mmu3-2/
+- **[MMU_TEMPS]** https://forum.prusa3d.com/forum/original-prusa-i3-mmu3-general-discussion-announcements-and-releases/filament-temperature-mmu3-profiles
+- **[MMU_TIPS]** https://forum.prusa3d.com/forum/original-prusa-i3-mmu3-assembly-and-first-prints-troubleshooting/mmu3-tip-tuning
+- **[ORCA_BBL]** https://raw.githubusercontent.com/SoftFever/OrcaSlicer/main/resources/profiles/OrcaFilamentLibrary/filament/Bambu/ (Bambu PLA Basic, PLA Matte, PLA Silk+, PETG HF @System.json / @base.json)
+- **[ORCA_EL]** https://raw.githubusercontent.com/SoftFever/OrcaSlicer/main/resources/profiles/OrcaFilamentLibrary/filament/Elegoo/ (Elegoo PLA, Elegoo PLA+, Elegoo Rapid PLA+, Elegoo PETG @System.json)
+- **[ORCA_ESUN]** https://raw.githubusercontent.com/SoftFever/OrcaSlicer/main/resources/profiles/OrcaFilamentLibrary/filament/eSUN/ (eSUN PLA+, eSUN PLA-Basic, eSUN PETG @System.json)
+- **[ORCA_GEN]** https://raw.githubusercontent.com/SoftFever/OrcaSlicer/main/resources/profiles/OrcaFilamentLibrary/filament/Generic PLA @System.json, Generic PLA Silk @System.json, Generic PLA Matte @System.json, Generic PLA High Speed @System.json, Generic PETG @System.json, Generic PCTG @System.json, Generic ASA @System.json (+ base/fdm_filament_*.json)
+- **[ORCA_JAYO]** https://raw.githubusercontent.com/SoftFever/OrcaSlicer/main/resources/profiles/OrcaFilamentLibrary/filament/JAYO/ (JAYO PLA, JAYO PETG @System.json)
+- **[ORCA_OV]** https://raw.githubusercontent.com/SoftFever/OrcaSlicer/main/resources/profiles/OrcaFilamentLibrary/filament/Overture/ (Overture PLA, Overture PLA Pro, Overture Matte PLA @System.json)
+- **[ORCA_PM]** https://raw.githubusercontent.com/SoftFever/OrcaSlicer/main/resources/profiles/OrcaFilamentLibrary/filament/Polymaker/ (Panchroma PLA, Panchroma PLA Matte, Panchroma PLA Satin, Panchroma PLA Silk, PolyLite PLA, PolyTerra PLA, PolyLite PETG @System.json, inheriting OrcaFilamentLibrary/filament/base/fdm_filament_*.json)
+- **[ORCA_SUN]** https://raw.githubusercontent.com/SoftFever/OrcaSlicer/main/resources/profiles/OrcaFilamentLibrary/filament/SUNLU/ (SUNLU PLA+, SUNLU PLA+ 2.0, SUNLU Silk PLA+, SUNLU PETG @System.json)
+- **[OV_MATTE]** https://cdn.shopify.com/s/files/1/0207/3624/5824/files/OVERTURE_MATTE_PLA_TDS_EN.pdf
+- **[OV_MATTE_MMU]** https://forum.prusa3d.com/forum/english-forum-original-prusa-i3-mk4s-general-discussion-announcements-and-releases/help-tuning-overture-matte-pla-on-mk4s-mmu3-for-high-detail
+- **[OV_PETG]** https://cdn.shopify.com/s/files/1/0207/3624/5824/files/OVERTURE_PETG_TDS_EN.pdf
+- **[OV_PLA]** https://cdn.shopify.com/s/files/1/0207/3624/5824/files/OVERTURE_PLA_TDS_EN.pdf
+- **[OV_PRO]** https://cdn.shopify.com/s/files/1/0207/3624/5824/files/OVERTURE_PLA_PRO_TDS_EN.pdf ; https://www.overture3d.com/products/overture-pla-plus-3d-printer-filament-1-75mm
+- **[OV_PRO_F]** https://forum.prusa3d.com/forum/original-prusa-i3-mk3s-mk3-general-discussion-announcements-and-releases/overture-pla-professional-settings
+- **[PCTG_3DF]** https://support.3dfuel.com/hc/en-us/articles/33676470547095
+- **[PCTG_F]** https://forum.prusa3d.com/forum/filament-materials-and-techniques/pctg-a-better-petg/
+- **[PKB_ASA]** https://help.prusa3d.com/article/asa_1809
+- **[PKB_PETG]** https://help.prusa3d.com/article/petg_2059
+- **[PKB_PLA]** https://help.prusa3d.com/article/pla_2062
+- **[PKB_TABLE]** https://help.prusa3d.com/filament-material-guide
+- **[PM_BASIC]** https://www.matterhackers.com/store/l/polymaker-panchroma-basic-pla-filament/sk/MKS5TQAF ; https://polymaker.com/panchroma-pla-basic-colors-a-new-formula-for-everyday-pla/
+- **[PM_MATTE]** https://wiki.polymaker.com/polymaker-products/polymaker-filaments/panchroma-tm/panchroma-tm-matte-pla
+- **[PM_PETG]** https://wiki.polymaker.com/polymaker-products/polymaker-filaments/prime-materials/petg/polylite-tm-petg
+- **[PM_POLYLITE]** https://wiki.polymaker.com/polymaker-products/polymaker-filaments/prime-materials/functional-pla/polylite-tm-pla
+- **[PM_RENAME]** https://wiki.polymaker.com/polymaker-products/polymaker-filaments/panchroma-tm
+- **[PM_SATIN]** https://wiki.polymaker.com/polymaker-products/polymaker-filaments/panchroma-tm/panchroma-tm-satin-pla
+- **[PM_SILK]** https://wiki.polymaker.com/polymaker-products/polymaker-filaments/panchroma-tm/panchroma-tm-silk-pla
+- **[PP_GS]** https://proto-pasta.com/pages/getting-started-with-proto-pasta-plas
+- **[PP_MATTE]** https://cdn.shopify.com/s/files/1/0717/9095/files/TDS__Matte_Fiber_HTPLA_1.0.0.pdf
+- **[PP_MK3]** https://proto-pasta.com/blogs/how-to/avoid-jams-to-print-reliably-with-htpla-on-the-prusa-mk3-e3d-hotends
+- **[PP_TDS]** https://cdn.shopify.com/s/files/1/0717/9095/files/TDS__Translucent_Sparkly_HTPLA_1.0.0.pdf
+- **[PRU_ASA]** https://prusament.com/materials/prusament-asa/
+- **[PRU_BLEND]** https://www.filastruder.com/products/prusament-pla-blend-filament ; https://download.kamami.pl/p1201824-prusament-pla-blend-karta-danych-technicznych%20%281%29.pdf
+- **[PRU_HS]** https://prusament.com/materials/prusament-pla-high-speed/
+- **[PRU_LIST]** https://prusament.com/materials/
+- **[PRU_PETG]** https://prusament.com/materials/prusament-petg/
+- **[PRU_PLA]** https://prusament.com/materials/pla/
+- **[PRU_TDS_FORUM]** https://forum.prusa3d.com/forum/english-forum-general-discussion-announcements-and-releases/inconsistent-temperature-specification-with-prusament-and-prusaslicer-profiles
+- **[PS]** Local PrusaSlicer bundle ~/Library/Application Support/PrusaSlicer/vendor/PrusaResearch.ini (config_version 2.5.16), resolved through 'inherits' — public copy: https://github.com/prusa3d/PrusaSlicer-settings-prusa-fff
+- **[PS_HOT]** https://forum.prusa3d.com/forum/prusaslicer/why-is-the-generic-pla-profile-so-hot
+- **[PS_MVS]** https://help.prusa3d.com/article/max-volumetric-speed_127176
+- **[SILK_FB]** https://filamentbase.pages.dev/guides/silk-pla-bed-adhesion.html
+- **[SILK_NUM]** https://wiki.numakers.com/printing-tips/material-printing-guides/pla-silk
+- **[SP_INLAND]** https://simplyprint.io/filaments/inland
+- **[SUN_PETG]** https://forum.prusa3d.com/forum/original-prusa-i3-mk3s-mk3-general-discussion-announcements-and-releases/sunlu-petg-settings
+- **[SUN_PLA]** https://manuals.plus/asin/B0CMZXT6BP
+- **[SUN_PLA2]** https://store.sunlu.com/products/moq-6kg-pla-2-0-upgraded-pla-pla-plus-3d-printer-filament-1kg
+- **[SUN_SILK]** https://simplyprint.io/filaments/sunlu/silk-pla-plus
+
+Abbreviations: OFD = Open Filament Database (community-maintained, SimplyPrint). MVS = max volumetric speed (mm³/s).
