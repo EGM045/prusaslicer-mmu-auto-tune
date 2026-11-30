@@ -25,7 +25,7 @@ M.K_DST_CHROMA = 0.19  -- new saturated colour needing to cover a light old colo
 -- loaded translucent 1.4x (vendor heuristic 1.3-1.5x), silk on either side
 -- 1.35x (mica lingers; users report 1.15-1.5x), particle-filled 1.2x,
 -- PETG-family loaded 1.3x (opinion-level reports 1.25-1.5x), material
--- change (e.g. PLA <-> PETG) 1.3x.
+-- change into a non-PLA material (e.g. PLA -> PETG) 1.3x.
 -- Neon (fluorescent) pigment leaving the nozzle: 1.15x, an estimate (strong
 -- pigment, few reports).
 M.TRAIT = {translucent_to = 1.4, silk = 1.35, particles = 1.2, petg_to = 1.3, material_change = 1.3,
@@ -94,8 +94,11 @@ function M.need(from, to, opts, info_from, info_to)
     if tf.particles or tt.particles then factor = factor * M.TRAIT.particles end
     if tf.neon then factor = factor * M.TRAIT.neon_from end
     if info_to and info_to.family == "petg" then factor = factor * M.TRAIT.petg_to end
+    -- Material change only costs extra when loading a non-PLA material. PLA after
+    -- PETG is purged by colour alone, as Prusa's own profiles do: otherwise a PETG
+    -- spool that is loaded but not printed raises every PLA slot's purge.
     if info_from and info_to and info_from.type and info_to.type
-        and info_from.type ~= info_to.type then
+        and info_from.type ~= info_to.type and info_to.family ~= "pla" then
         factor = factor * M.TRAIT.material_change
     end
     return clamp((floor + extra * strength) * factor, floor, ceiling)

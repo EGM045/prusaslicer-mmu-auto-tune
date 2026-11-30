@@ -5,7 +5,7 @@
 	"category": "Utilities",
 	"license": "MIT",
 	"min_slicer_version": "3.0.0-alpha13",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"author": "db635fe0-e513-4d68-923e-4716f97fbe5a",
 	"repo": "https://github.com/EGM045/prusaslicer-mmu-auto-tune",
 	"required_apis": {
