@@ -1,8 +1,18 @@
 # MMU Auto-Tune
 
-A one-click print goal for PrusaSlicer 3.0 and the Prusa MMU3. It sets the right purge for every colour change, so you stop guessing purge volumes.
+**Sets your MMU purge from the colours loaded in your printer.**
 
-Turn it on, slice, print. Turn it off and your profile is back exactly as it was.
+PrusaSlicer purges the same amount for every colour change. But going from black to white needs far more purge than white to black. MMU Auto-Tune looks at the colour in each MMU slot and sets the purge for each change to match:
+
+| Colour change | Purge |
+|---|---|
+| White → black | 80 mm³ (small) |
+| Red → white | 250 mm³ |
+| Black → white | 300 mm³ (large) |
+
+Change the filament in a slot, update its colour in PrusaSlicer, slice again, and the purge updates.
+
+It's a print goal for PrusaSlicer 3.0 and the Prusa MMU3: one click to turn it on, one click to turn it off.
 
 ## Install
 
@@ -25,11 +35,9 @@ PrusaSlicer only installs signed bundles from authors it trusts, so this takes o
 
 ## Use
 
-1. Set each MMU slot's colour to match the filament loaded.
+1. In PrusaSlicer, set each MMU slot's colour to the filament that's actually loaded. This is what the purge is based on.
 2. In **Print Goals**, click **MMU Auto-Tune**.
 3. Slice.
-
-Change a colour and slice again; the purge follows.
 
 | Setting | Default | When to change it |
 |---|---|---|
@@ -39,12 +47,12 @@ Change a colour and slice again; the purge follows.
 
 ## What it changes
 
-- **Purge per colour.** Dark to light gets more purge, light to dark less. Silk, translucent, PETG and material changes get extra.
+- **Purge, from your slot colours.** Dark to light gets more purge, light to dark less. Silk, translucent, PETG and material changes get extra.
 - **Temperatures.** Brand-matched nozzle temperatures when a slot's filament is recognised. Otherwise left alone.
 - **Full-height wipe tower.** Printed on every layer so the nozzle never drops onto a short tower.
 - **Outer wall last.** Leftover colour ends up on inner walls.
 
-Walls, infill, supports, speeds and the bed temperature are never touched.
+Walls, infill, supports, speeds and the bed temperature are never touched. Turn the goal off and your profile is back exactly as it was.
 
 Tested on a Core One with MMU3, 0.4 mm nozzle, PrusaSlicer 3.0.0-alpha15.
 
