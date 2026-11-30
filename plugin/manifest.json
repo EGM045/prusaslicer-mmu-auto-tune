@@ -1,11 +1,11 @@
 {
 	"id": "io.github.egm045.mmu-auto-tune",
 	"name": "MMU Auto-Tune",
-	"description": "Sets the right purge for every colour change on a Prusa MMU3, plus brand temperatures and a full-height wipe tower",
+	"description": "Sets your MMU3 purge from the colours loaded in your printer: more purge for dark to light, less for light to dark",
 	"category": "Utilities",
 	"license": "MIT",
 	"min_slicer_version": "3.0.0-alpha13",
-	"version": "2.1.0",
+	"version": "2.1.1",
 	"author": "MMU-Auto-Tune",
 	"repo": "https://github.com/EGM045/prusaslicer-mmu-auto-tune",
 	"required_apis": {
