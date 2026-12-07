@@ -162,6 +162,27 @@ check("HIPS, PP and PVA warn as not for the MMU; BVOH (Prusa allows it) does not
 t_bv, _ = tips(0, dict(mixed, filament_type=["PLA", "PLA", "PLA", "BVOH", "PETG"]))
 check("BVOH never gets the PLA tips", all(4 not in t_bv[k] for k in TIP_KEYS), str(t_bv))
 
+# --- soluble supports (PVA, BVOH) never purge below Prusa's 240 mm3 -------------------------
+sol = dict(mixed, filament_type=["PLA", "PLA", "PLA", "BVOH", "PLA"], filament_purge_multiplier=[100, 100, 100, 400, 100])
+o_sol, rep_sol, _ = g.build(sol, {"tip_step": 0, "strength": 50})
+pm = o_sol.get("filament_purge_multiplier", {})
+pct = {i: float(str(v).rstrip("%")) for i, v in pm.items()}
+check("every slot that a BVOH slot changes into purges at least 240 mm3, even at strength 50",
+      all(pct[i] * 0.8 >= 240 - 1e-6 for i in (1, 2, 3, 5)), str(pct))
+check("into the BVOH slot: never below its own profile purge (400 % of 80 = 320 mm3)", pct[4] * 0.8 >= 320 - 1e-6, str(pct))
+check("the soluble slot is reported", any(r.startswith("slot 4 BVOH: soluble, every change into or out of it purges at least 320 mm3")
+                                          for r in rep_sol), str([r for r in rep_sol if "soluble" in r]))
+flat_sol, n_sol = g.matrix(sol, {"strength": 50})
+cells = [(f, t, flat_sol[(f - 1) * n_sol + t - 1]) for f in range(1, 6) for t in range(1, 6) if f != t]
+check("matrix: every change into or out of BVOH at least 240 mm3, into it at least 320",
+      all(v >= 240 for f, t, v in cells if 4 in (f, t)) and all(v >= 320 for f, t, v in cells if t == 4),
+      str([c for c in cells if 4 in c[:2]]))
+plain, _ = g.matrix(dict(mixed, filament_type=["PLA"] * 5), {"strength": 50})
+check("matrix: PLA-only changes are untouched by the soluble floor", min(v for v in plain if v) < 240, str(min(v for v in plain if v)))
+pva = dict(sol, filament_type=["PLA"] * 5, filament_soluble=[0, 0, 0, 1, 0])
+flat_pva, _ = g.matrix(pva, {"strength": 50})
+check("a slot marked soluble in its profile counts too", all(flat_pva[(f - 1) * 5 + 3] >= 240 for f in (1, 2, 3, 5)))
+
 check("tip pushes recorded: stock 2 cooling moves with one stamp back to where ramming left the tip",
       recs and recs[0]["pushes"] == [20.0, 50.0, 5.0, 20.0] and recs[0]["deepest"] == 0.0,
       f"{recs[0]['pushes']} deepest {recs[0]['deepest']}" if recs else "")

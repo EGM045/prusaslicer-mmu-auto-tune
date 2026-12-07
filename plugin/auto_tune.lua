@@ -38,6 +38,18 @@ M.K_DST_CHROMA = 0.19  -- new saturated colour needing to cover a light old colo
 -- pigment, few reports).
 M.TRAIT = {translucent_to = 1.4, silk = 1.35, particles = 1.2, petg_to = 1.3,
            neon_from = 1.15}
+-- Water-soluble supports (PVA, BVOH): Prusa's Knowledge Base asks for at least
+-- 200-240 mm3, and 240 when changing away from them, so every change into or
+-- out of a soluble slot purges at least 240 mm3 whatever the colours or the
+-- purge strength. Into a soluble slot it is also never below that slot's own
+-- profile purge (Prusa's BVOH profiles purge 200 %).
+M.SOLUBLE_FLOOR = 240
+function M.soluble_floor(info_from, info_to)
+    local v = 0
+    if (info_from and info_from.soluble) or (info_to and info_to.soluble) then v = M.SOLUBLE_FLOOR end
+    if info_to and info_to.soluble and (info_to.profile_purge or 0) > v then v = info_to.profile_purge end
+    return v
+end
 
 local function clamp(x, lo, hi)
     if x < lo then return lo end
@@ -215,7 +227,7 @@ function M.need(from, to, opts, info_from, info_to)
     if tf.particles or tt.particles then factor = factor * M.TRAIT.particles end
     if tf.neon then factor = factor * M.TRAIT.neon_from end
     if info_to and info_to.family == "petg" then factor = factor * M.TRAIT.petg_to end
-    return clamp((floor + extra * strength) * factor, floor, ceiling)
+    return math.max(clamp((floor + extra * strength) * factor, floor, ceiling), M.soluble_floor(info_from, info_to))
 end
 
 -- First valid hex of a slot's colour entry (a string or a list of strings).
@@ -2753,6 +2765,9 @@ function M.read_slots(config, opts)
     local names = slot_list(config, "filament_settings_id")
     local vendors = slot_list(config, "filament_vendor")
     local mvs = slot_list(config, "filament_max_volumetric_speed")
+    local soluble = slot_list(config, "filament_soluble")
+    local pmult = slot_list(config, "filament_purge_multiplier")
+    local base = tonumber(try(function() return config:value("multimaterial_purging") end)) or 80
     local count = math.max(#extruder, #filament, #types)
     local slots = {}
     for i = 1, count do
@@ -2782,6 +2797,10 @@ function M.read_slots(config, opts)
             name = name,
             vendor = type(vendors[i]) == "string" and vendors[i] or "",
             mvs = tonumber(mvs[i]),
+            -- Water-soluble support (PVA, BVOH): see purge_model.SOLUBLE_FLOOR.
+            soluble = ftype == "PVA" or ftype == "BVOH" or soluble[i] == true or soluble[i] == 1 or soluble[i] == "1",
+            -- The profile's own purge when loading this slot (mm3), before the goal.
+            profile_purge = (tonumber((tostring(pmult[i] or ""):gsub("%%", ""))) or 100) / 100 * base,
             traits = traits,
         }
     end
@@ -2838,8 +2857,19 @@ local function purge_matrix(config, slots, active, popts)
     local cal, info = measured.calibrate(slots, flat, n, popts.strength,
         type(printer) == "string" and printer or nil, tonumber(purging), popts.nozzle_kind,
         tonumber(slot_list(config, "nozzle_diameter")[1]))
-    if cal then return cal, n, info end
-    return flat, n, nil
+    local out = cal or flat
+    -- Calibration never takes a soluble change below its floor.
+    for f = 1, n do
+        for t = 1, n do
+            local k = (f - 1) * n + t
+            if f ~= t and out[k] then
+                local fl = math.ceil(model.soluble_floor(slots[f], slots[t]))
+                if out[k] < fl then out[k] = fl end
+            end
+        end
+    end
+    if cal then return out, n, info end
+    return out, n, nil
 end
 
 -- Purge for every pair of slots (mm3), row = old slot, column = new slot,
@@ -2918,6 +2948,12 @@ function M.build(config, opts, what)
                 report[#report + 1] = string.format("slot %d %s %s%s -> purge %.0f mm3 (%d%% of %g, worst from slot %s)",
                     i, slots[i].colour, slots[i].type, trait_list(slots[i].traits), vol[i], mult[i], base,
                     tostring(from[i] or "-"))
+            end
+        end
+        for i = 1, #slots do
+            if mult[i] and slots[i].soluble then
+                report[#report + 1] = string.format("slot %d %s: soluble, every change into or out of it purges at least %d mm3 (Prusa)",
+                    i, slots[i].type, math.ceil(model.soluble_floor(nil, slots[i])))
             end
         end
         if next(pm) then out.filament_purge_multiplier = pm end

@@ -30,6 +30,18 @@ M.K_DST_CHROMA = 0.19  -- new saturated colour needing to cover a light old colo
 -- pigment, few reports).
 M.TRAIT = {translucent_to = 1.4, silk = 1.35, particles = 1.2, petg_to = 1.3,
            neon_from = 1.15}
+-- Water-soluble supports (PVA, BVOH): Prusa's Knowledge Base asks for at least
+-- 200-240 mm3, and 240 when changing away from them, so every change into or
+-- out of a soluble slot purges at least 240 mm3 whatever the colours or the
+-- purge strength. Into a soluble slot it is also never below that slot's own
+-- profile purge (Prusa's BVOH profiles purge 200 %).
+M.SOLUBLE_FLOOR = 240
+function M.soluble_floor(info_from, info_to)
+    local v = 0
+    if (info_from and info_from.soluble) or (info_to and info_to.soluble) then v = M.SOLUBLE_FLOOR end
+    if info_to and info_to.soluble and (info_to.profile_purge or 0) > v then v = info_to.profile_purge end
+    return v
+end
 
 local function clamp(x, lo, hi)
     if x < lo then return lo end
@@ -207,7 +219,7 @@ function M.need(from, to, opts, info_from, info_to)
     if tf.particles or tt.particles then factor = factor * M.TRAIT.particles end
     if tf.neon then factor = factor * M.TRAIT.neon_from end
     if info_to and info_to.family == "petg" then factor = factor * M.TRAIT.petg_to end
-    return clamp((floor + extra * strength) * factor, floor, ceiling)
+    return math.max(clamp((floor + extra * strength) * factor, floor, ceiling), M.soluble_floor(info_from, info_to))
 end
 
 -- First valid hex of a slot's colour entry (a string or a list of strings).

@@ -35,7 +35,7 @@ It's a print goal for PrusaSlicer 3.0 and the Prusa MMU3: one click to turn it o
 
 ## What it changes
 
-- **Purge, from your slot colours.** Each change is scored by how much leftover old colour would still be visible in the new one. Strong colours (black, blue, red, green) going into light or different colours get the most; going into black gets the least. Silk, translucent, PETG and material changes get extra.
+- **Purge, from your slot colours.** Each change is scored by how much leftover old colour would still be visible in the new one. Strong colours (black, blue, red, green) going into light or different colours get the most; going into black gets the least. Silk, translucent, PETG and material changes get extra. Every change into or out of a water-soluble support (PVA, BVOH) purges at least 240 mm³, as Prusa asks for them, and never less than the soluble filament's own profile purge.
 - **Temperatures.** Brand-matched nozzle temperatures when a slot's filament is recognised. Otherwise left alone.
 - **Wipe tower on, full height.** The tower is where PrusaSlicer shapes the filament tip (ramming, cooling moves, pulling it back) before the MMU unloads it. Without the tower the printer changes filament with no tip shaping, and a stringy tip can jam the MMU. The goal turns the tower on and prints it on every layer, so the nozzle never drops onto a short tower.
 - **Tip warnings.** Warns if a slot's filament has no cooling moves, no ramming, or would ram below the printer's extrusion limit (170 °C, or what the start G-code sets with `M302`: 155 °C in Prusa's Core One profile). The printer would then skip the ramming.
