@@ -1,11 +1,11 @@
 {
 	"id": "io.github.egm045.mmu-auto-tune",
 	"name": "MMU Auto-Tune",
-	"description": "Sets your MMU3 purge from the colours loaded in your printer: more purge for dark to light, less for light to dark",
+	"description": "Sets your MMU3 purge from the colours loaded in your printer: more purge for dark to light, less for light to dark. Shapes PLA tips with community-tested settings, with 3 alternatives for stringy or blobby tips",
 	"category": "Utilities",
 	"license": "MIT",
 	"min_slicer_version": "3.0.0-alpha13",
-	"version": "1.0.2",
+	"version": "1.1.0",
 	"author": "db635fe0-e513-4d68-923e-4716f97fbe5a",
 	"repo": "https://github.com/EGM045/prusaslicer-mmu-auto-tune",
 	"required_apis": {
