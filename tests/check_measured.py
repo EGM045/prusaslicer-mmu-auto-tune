@@ -164,6 +164,48 @@ check("local build: the goal file itself carries the measurements",
 check("released build carries no measurements", "M.DATA = {} -- MEASURED DATA" in (HERE.parent / "plugin/auto_tune.lua").read_text())
 check("strings are byte-escaped in the build", build.lua_literal('a"\\é') == '"a\\034\\092\\195\\169"', build.lua_literal('a"\\é'))
 
+# --- nozzle: standard or High Flow, as the printer profile says ---------------------------
+# Prusa's CHT nozzle is its high-flow nozzle; PrusaSlicer 3 purges HF like the standard
+# nozzle. The kind only keeps one nozzle's readings off the other.
+hf_cfg = dict(CONFIG, nozzle_high_flow=[True] * 5)
+check("HF profile: same purge as the standard nozzle (as PrusaSlicer 3's presets)", Goal().matrix(hf_cfg, {})[0] == model)
+check("nozzle kind from the profile: nozzle_high_flow, or an old HF purging base of 240",
+      Goal().nozzle(hf_cfg)[0] == "hf" and Goal().nozzle(dict(CONFIG, multimaterial_purging=240))[0] == "hf"
+      and Goal().nozzle(CONFIG) == ("standard", "printer profile"))
+check("the goal has no nozzle setting of its own", 'name = "nozzle"' not in (HERE.parent / "plugin/auto_tune.lua").read_text())
+e_hf = entry(2, 1, clean=120.0, margin=0.0, model=M(2, 1), nozzle="hf")
+g = goal_with([e_hf])
+check("an HF measurement is used on an HF profile", g.matrix(hf_cfg, {})[0][(2 - 1) * n] == 120)
+check("an HF measurement is not used on a standard profile", g.matrix(CONFIG, {})[0] == model)
+check("a standard measurement is not used on an HF profile", goal_with([e21]).matrix(hf_cfg, {})[0] == model)
+check("an old measurement with no nozzle counts as standard", goal_with([e21]).matrix(CONFIG, {})[0][(2 - 1) * n] == math.ceil(270.3))
+out, report, _ = quiet(Goal().build, hf_cfg, {})
+check("goal reports the nozzle", any(r == "nozzle: High Flow nozzle (printer profile: high flow nozzle)" for r in report), str(report[:2]))
+out, report, _ = quiet(goal_with([e21]).build, dict(hf_cfg, nozzle_diameter=[0.6] * 5), {})
+check("goal on an HF 0.6 with standard readings: says so and uses the colour model",
+      any(r == "nozzle: 0.6 mm High Flow nozzle (printer profile: high flow nozzle)" for r in report)
+      and any("readings are for another printer or nozzle (1 kept); this High Flow nozzle uses the colour model" in r for r in report)
+      and not any("calibrated" in r for r in report), str(report[:3]))
+check("calibrate: the same change on the other nozzle is a separate measurement",
+      calibrate.identity(e21) != calibrate.identity(e_hf) and calibrate.nozzle_of(e21) == "standard"
+      and calibrate.nozzle_of(entry(2, 1, purging=240)) == "hf")
+lt = {"ladder": True, "printer": "COREONEMMU3", "purging": 80, "nozzle": "hf", "template": "t", "slots": {str(k): v for k, v in SLOT.items()},
+      "prints": [{"number": 1, "key": "100", "level": 100, "bands": [{"pair": [1, 2], "model": 200, "purge": 200}]}]}
+with contextlib.redirect_stdout(io.StringIO()):
+    le, _ = calibrate.ladder_entries(lt, {("100", (1, 2))}, set())
+check("calibrate: a ladder printed on an HF profile records hf", le[0]["nozzle"] == "hf")
+e_06 = entry(2, 1, clean=120.0, margin=0.0, model=M(2, 1), diameter=0.6)
+check("a measurement on a 0.6 nozzle is not used on a 0.4", goal_with([e_06]).matrix(dict(CONFIG, nozzle_diameter=[0.4] * 5), {})[0] == model)
+check("a measurement on a 0.6 nozzle is used on a 0.6",
+      goal_with([e_06]).matrix(dict(CONFIG, nozzle_diameter=[0.6] * 5), {})[0][(2 - 1) * n] == 120)
+check("calibrate: 0.4 and 0.6 readings are separate", calibrate.identity(e_06) != calibrate.identity(dict(e_06, diameter=0.4)))
+import matrix as mxm  # noqa: E402
+hw = {"preset": {"hw_config": {"tools": {"0": {"features": {"nozzle_diameter": 0.6, "nozzle_high_flow": True}}}}}}
+fl = mxm.flat_config({"printer_settings": {"extruder_colour": ["#000000"] * 5}}, hw)
+check("project: the nozzle comes from the printer's hardware setup (PrusaSlicer 3)",
+      fl["nozzle_high_flow"] == [True] * 5 and fl["nozzle_diameter"] == [0.6] * 5
+      and Goal().nozzle(dict(CONFIG, **fl))[0] == "hf")
+
 # --- calibrate.py ------------------------------------------------------------------------
 band = {"pair": [1, 2], "readings": [34.2, 73.6, 113.2, 152.8, 192.4]}
 check("calibrate: a reading rounds up to the first clean layer", calibrate.measure(band, 120, 38.5)["clean"] == 152.8)

@@ -54,7 +54,7 @@ def changes(lines):
             layer += 1
         elif line.startswith("; CP TOOLCHANGE START"):
             block = {"start": n, "ram": 0.0, "park": 0.0, "cooling": 0, "min_temp": target,
-                     "retracting": False, "done": False}
+                     "retracting": False, "done": False, "pushes": [], "deepest": None}
         elif line.startswith("; CP TOOLCHANGE END"):
             block = None
         elif line.startswith("M82"):
@@ -73,10 +73,10 @@ def changes(lines):
                 rec = {"line": n, "layer": layer, "from": prev_tool, "to": tool, "relative": rel, "limit": limit}
                 if block and not block["done"]:
                     rec.update(in_tower=True, ram=block["ram"], park=-block["park"], cooling=block["cooling"],
-                               min_temp=block["min_temp"])
+                               min_temp=block["min_temp"], pushes=block["pushes"], deepest=block["deepest"])
                     block["done"] = True
                 else:
-                    rec.update(in_tower=False, ram=0.0, park=0.0, cooling=0, min_temp=target)
+                    rec.update(in_tower=False, ram=0.0, park=0.0, cooling=0, min_temp=target, pushes=[], deepest=None)
                 out.append(rec)
             prev_tool = tool
         elif block and not block["done"] and line.startswith("G1"):
@@ -93,6 +93,10 @@ def changes(lines):
                     block["ram"] += e
             else:
                 block["park"] += e
+                if e > 0:
+                    block["pushes"].append(round(e, 4))
+                    # how far the tip comes back toward the nozzle, from where the ramming left it (0)
+                    block["deepest"] = block["park"] if block["deepest"] is None else max(block["deepest"], block["park"])
                 if e >= BIG_RETRACT and moving:
                     block["cooling"] += 1
     return out

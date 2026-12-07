@@ -110,5 +110,9 @@ check("ramming at 145 C warns against the start G-code's 155 C", len(w) == 1 and
 _, _, all_w = g.build(dict(run_modes.CONFIG, **dict(safe, filament_cooling_moves=[2, 0, 2, 2, 2])), {"skip": 2})
 check("a skipped slot raises no tip warning", not any("slot 2" in x for x in all_w), str(all_w))
 
+check("tip pushes recorded: stock 2 cooling moves with one stamp back to where ramming left the tip",
+      recs and recs[0]["pushes"] == [20.0, 50.0, 5.0, 20.0] and recs[0]["deepest"] == 0.0,
+      f"{recs[0]['pushes']} deepest {recs[0]['deepest']}" if recs else "")
+
 print("\nall passed" if not failures else f"\n{len(failures)} FAILED")
 sys.exit(1 if failures else 0)

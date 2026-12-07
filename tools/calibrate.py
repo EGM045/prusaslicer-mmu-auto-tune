@@ -1,6 +1,18 @@
-# Records what you read off a printed purge test, so the purge matrix uses your printer's numbers.
+# Records what you read off a printed purge ladder or purge test, so the purge matrix uses your
+# printer's numbers.
 """
-After printing the purge test (tools/purge_test.py), note for each band where it first
+Purge ladder (tools/purge_ladder.py): mark every band of every print you read as sharp or
+tint. The reading sheet (out/purge_ladder.html) writes the command for you:
+
+    python3 -I tools/calibrate.py out/purge_ladder.json --sharp 100=12,21 --tint 100=13 --sharp 50=21 --tint 50=12,13
+
+Each change gets the smallest purge that printed sharp, as long as every bigger purge of
+that change printed sharp too (otherwise the smallest purge from which on it was always
+sharp). Nothing is added: the ladder purged on the tower exactly as a normal print does.
+A change that tinted even at the biggest purge gets that purge plus one more step, and
+needs a follow-up ladder with bigger purges.
+
+Purge test (tools/purge_test.py, the fade tube): note for each band where it first
 looks exactly like its clean top. Then:
 
     python3 -I tools/calibrate.py out/purge_test.json --clean 12=250,21=>,13=180
@@ -69,9 +81,16 @@ def measure(band, value, margin):
     return {"clean": at, "above": None, "margin": margin}
 
 
+def nozzle_of(e):
+    """Same rule as src/measured.lua: missing -> hf when purging is 200 or more, else standard."""
+    if e.get("nozzle"):
+        return str(e["nozzle"]).lower()
+    return "hf" if float(e.get("purging") or 0) >= 200 else "standard"
+
+
 def identity(e):
     f, t = e["from"], e["to"]
-    return (e.get("printer", ""), round(float(e.get("purging") or 0)),
+    return (e.get("printer", ""), round(float(e.get("purging") or 0)), nozzle_of(e), e.get("diameter"),
             f["colour"].upper(), f["type"].upper(), f.get("vendor", "").lower(),
             t["colour"].upper(), t["type"].upper(), t.get("vendor", "").lower())
 
@@ -95,13 +114,108 @@ def entries_for(test, clean, margin):
         band = bands[pair]
         m = measure(band, value, margin)
         out.append({"printer": test.get("printer", ""), "purging": test.get("purging"),
+                    "nozzle": test.get("nozzle", nozzle_of(test)), "diameter": test.get("diameter"),
                     "from": test["slots"][str(pair[0])], "to": test["slots"][str(pair[1])],
                     "read": value, **m, "model": band["model"],
                     "test": test.get("template", ""), "date": datetime.date.today().isoformat()})
     return out
 
 
+def parse_marks(items):
+    """['100=12,21', '50=13'] -> {('100', (1, 2)), ('100', (2, 1)), ('50', (1, 3))}
+
+    The part before '=' names the print: its level (75) or, for a fixed-purge print, its key (65mm3)."""
+    out = set()
+    for item in items or []:
+        level, sep, pairs = item.partition("=")
+        level = level.strip().lower()
+        if not sep or not level or not level.isalnum():
+            sys.exit(f"can't read '{item}': write the print's purge level, '=', then changes, e.g. 75=12,21")
+        for p in filter(None, (x.strip() for x in pairs.split(","))):
+            if len(p) != 2 or not p.isdigit() or p[0] == p[1]:
+                sys.exit(f"can't read '{p}' in '{item}': a change is from-slot and to-slot digits, e.g. 12")
+            out.add((level, (int(p[0]), int(p[1]))))
+    return out
+
+
+def ladder_entries(test, sharp, tint):
+    """One measurement per change from the sharp/tint marks of a purge ladder."""
+    bands = {str(p.get("key", p["level"])).lower(): {tuple(b["pair"]): b for b in p["bands"]} for p in test["prints"]}
+    fixed = {k for k, p in zip(bands, test["prints"]) if p.get("level") is None}
+    sharp = {(str(lv).lower(), pair) for lv, pair in sharp}
+    tint = {(str(lv).lower(), pair) for lv, pair in tint}
+
+    def name(lv):
+        return f"{lv} %" if lv not in fixed else lv.replace("mm3", " mm3")
+    both = sharp & tint
+    if both:
+        sys.exit("marked both sharp and tint: " + ", ".join(f"{lv}={a}{b}" for lv, (a, b) in sorted(both)))
+    marks = {k: "sharp" for k in sharp}
+    marks.update({k: "tint" for k in tint})
+    for lv, pair in marks:
+        if lv not in bands:
+            sys.exit(f"no print '{lv}' in this test (it has {', '.join(sorted(bands))})")
+        if pair not in bands[lv]:
+            sys.exit(f"change {pair[0]}>{pair[1]} is not in this ladder")
+    read = sorted({lv for lv, _ in marks})
+    for lv in read:
+        missing = [f"{a}{b}" for (a, b) in bands[lv] if (lv, (a, b)) not in marks]
+        if missing:
+            sys.exit(f"print {name(lv)}: mark every band, these are missing: {', '.join(missing)}")
+    if not read:
+        sys.exit("no bands marked")
+    out, notes = [], []
+    for pair in bands[read[0]]:
+        levels = sorted(read, key=lambda lv: bands[lv][pair]["purge"])
+        seen = {lv: marks[(lv, pair)] for lv in levels}
+        ok = None
+        for i, lv in enumerate(levels):
+            if all(seen[x] == "sharp" for x in levels[i:]):
+                ok = lv
+                break
+        band = bands[levels[-1]][pair]
+        e = {"printer": test.get("printer", ""), "purging": test.get("purging"),
+             "from": test["slots"][str(pair[0])], "to": test["slots"][str(pair[1])],
+             "read": {str(lv): seen[lv] for lv in levels}, "model": band["model"],
+             "test": "ladder " + test.get("template", ""), "tips": test.get("tips", "stock"),
+             "nozzle": test.get("nozzle", "standard"), "diameter": test.get("diameter"),
+             "date": datetime.date.today().isoformat()}
+        note = []
+        if ok is not None:
+            e.update(clean=float(bands[ok][pair]["purge"]), above=None, margin=0.0)
+            if ok == levels[0]:
+                if ok in fixed:
+                    note.append(f"sharp at {bands[ok][pair]['purge']:.0f} mm3, the smallest purge tested: "
+                                f"less may still be sharp (tools/purge_ladder.py ... --fixed "
+                                f"{max(15, int(bands[ok][pair]['purge'] * 0.75))})")
+                else:
+                    lower = ",".join(str(max(10, int(round(int(levels[0]) * f)))) for f in (0.75, 0.5))
+                    note.append(f"sharp at the smallest purge tested: smaller purges may still be sharp "
+                                f"(tools/purge_ladder.py ... --levels {lower})")
+            if any(seen[lv] == "sharp" for lv in levels[:levels.index(ok)]):
+                note.append("sharp at a smaller purge but tint above it: kept the purge from which it was always sharp")
+        else:
+            top = float(band["purge"])
+            step = top - bands[levels[-2]][pair]["purge"] if len(levels) > 1 else 0.25 * band["model"]
+            e.update(clean=None, above=top, margin=float(max(step, 0.25 * band["model"])))
+            if levels[-1] in fixed:
+                nxt = "100,125" if top < band["model"] else "125,150"
+            else:
+                nxt = ",".join(str(int(round(int(levels[-1]) * f))) for f in (1.25, 1.5))
+            note.append(f"tint even at {top:.0f} mm3: raised to {top + e['margin']:.0f} for now; "
+                        f"run tools/purge_ladder.py ... --pairs {pair[0]}{pair[1]} --levels {nxt}")
+        out.append(e)
+        notes.append(note)
+    return out, notes
+
+
 def describe(e):
+    if isinstance(e.get("read"), dict):
+        f, t = e["from"], e["to"]
+        marks = " ".join(f"{lv}{'%' if lv.isdigit() else ''}:{m}" for lv, m in e["read"].items())
+        what = (f"{e['clean']:.0f} mm3" if e["clean"] is not None else f"at least {e['above'] + e['margin']:.0f} mm3")
+        nz = "" if nozzle_of(e) == "standard" else f" [{nozzle_of(e)} nozzle]"
+        return f"{f['colour']} {f['type']} -> {t['colour']} {t['type']}{nz}: {what} (model {e['model']:.0f}; {marks})"
     f, t = e["from"], e["to"]
     need = (e["clean"] if e["clean"] is not None else e["above"]) + e["margin"]
     what = (f"clean from {e['clean']:.0f}" if e["clean"] is not None else f"never clean (band top {e['above']:.0f})")
@@ -112,7 +226,9 @@ def describe(e):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("test", nargs="?", help="the purge test's readings file (out/purge_test.json)")
-    ap.add_argument("--clean", help="what you read, e.g. 12=250,21=>")
+    ap.add_argument("--sharp", action="append", help="ladder: bands that printed sharp, e.g. 75=12,21 (repeat per print)")
+    ap.add_argument("--tint", action="append", help="ladder: bands that showed any old colour, e.g. 50=13")
+    ap.add_argument("--clean", help="purge test: what you read, e.g. 12=250,21=>")
     ap.add_argument("--margin", type=float, help="mm3 added on top (default: one layer of the test)")
     ap.add_argument("--file", default=str(DEFAULT), help="measurements file (default: local/measurements.json)")
     ap.add_argument("--list", action="store_true", help="show the recorded measurements")
@@ -128,9 +244,33 @@ def main():
             print(f"{e.get('printer', '')} {e.get('purging', '')}: {describe(e)}  [{e.get('date', '')}]")
         return
 
-    if not a.test or not (a.clean or a.remove):
-        ap.error("give the test's readings file and --clean (or --remove)")
+    if not a.test or not (a.clean or a.remove or a.sharp or a.tint):
+        ap.error("give the readings file and --sharp/--tint (ladder), --clean (purge test) or --remove")
     test = json.loads(Path(a.test).expanduser().read_text())
+    if test.get("ladder"):
+        if a.clean:
+            sys.exit("this is a purge ladder: mark bands with --sharp and --tint")
+        if a.remove:
+            gone = {identity({"printer": test.get("printer", ""), "purging": test.get("purging"),
+                              "nozzle": test.get("nozzle"), "diameter": test.get("diameter"), "from": test["slots"][p[0]], "to": test["slots"][p[1]]})
+                    for p in (x.strip() for x in a.remove.split(",")) if len(p) == 2}
+            before = len(data["entries"])
+            data["entries"] = [e for e in data["entries"] if identity(e) not in gone]
+            print(f"removed {before - len(data['entries'])} measurements")
+        if a.sharp or a.tint:
+            new, notes = ladder_entries(test, parse_marks(a.sharp), parse_marks(a.tint))
+            keys = {identity(e) for e in new}
+            data["entries"] = [e for e in data["entries"] if identity(e) not in keys] + new
+            for e, note in zip(new, notes):
+                print(describe(e))
+                for line in note:
+                    print("   " + line)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=1) + "\n")
+        print(f"{len(data['entries'])} measurements in {path}")
+        return
+    if a.sharp or a.tint:
+        sys.exit("--sharp/--tint are for a purge ladder's readings file")
     margin = a.margin if a.margin is not None else float(test.get("step") or 0)
     if margin < 0:
         sys.exit("the margin can't be negative")

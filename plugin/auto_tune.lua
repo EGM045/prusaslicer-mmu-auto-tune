@@ -2524,6 +2524,8 @@ __modules["measured"] = function()
 --
 -- Each entry is one colour change measured on one printer:
 --   printer, purging: printer_model and multimaterial_purging (80 = 0.4 nozzle, 240 = HF 0.4)
+--   nozzle: "standard" or "hf", from the printer profile (missing: hf when purging is 200 or more, else standard)
+--   diameter: nozzle diameter (mm); a missing one matches any
 --   from, to: {colour = "#RRGGBB", type = "PLA", vendor = "..."}
 --   clean: purge (mm3) at the first layer of the band that looked clean, or nil
 --   above: purge (mm3) at the band's top when it never looked clean, or nil
@@ -2558,13 +2560,22 @@ function M.same_filament(f, slot)
     return fv == "" or sv == "" or fv == sv
 end
 
--- Entries measured on this printer and nozzle (a side that is unknown matches).
-function M.for_printer(printer, purging)
+local function kind_of(e)
+    if type(e.nozzle) == "string" and e.nozzle ~= "" then return e.nozzle:lower() end
+    if tonumber(e.purging) and tonumber(e.purging) >= 200 then return "hf" end
+    return "standard"
+end
+
+-- Entries measured on this printer and nozzle (a printer, purging or diameter that is
+-- unknown matches; standard and High Flow readings never mix).
+function M.for_printer(printer, purging, nozzle, diameter)
     local out = {}
     for _, e in ipairs(M.DATA) do
+        local d_ok = not tonumber(e.diameter) or not diameter or math.abs(tonumber(e.diameter) - diameter) < 0.01
         local p_ok = not e.printer or e.printer == "" or not printer or printer == "" or e.printer == printer
         local n_ok = not e.purging or not purging or math.abs(e.purging - purging) < 0.5
-        if p_ok and n_ok and (e.clean or e.above) then out[#out + 1] = e end
+        local k_ok = not nozzle or kind_of(e) == nozzle
+        if p_ok and n_ok and k_ok and d_ok and (e.clean or e.above) then out[#out + 1] = e end
     end
     return out
 end
@@ -2592,8 +2603,8 @@ end
 --   never clean in the test: the larger of the scaled model and the band top + margin
 --   no measurement: model x scale factor (only ever raised)
 -- Returns nil when nothing was measured on this printer and nozzle.
-function M.calibrate(slots, model_flat, n, strength, printer, purging)
-    local entries = M.for_printer(printer, purging)
+function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, diameter)
+    local entries = M.for_printer(printer, purging, nozzle, diameter)
     if #entries == 0 then return nil end
     local k = M.scale(entries)
     local sf = math.max(1, (strength or 100) / 100)
@@ -2767,11 +2778,28 @@ local function trait_list(t)
     return #out > 0 and (" [" .. table.concat(out, ",") .. "]") or ""
 end
 
-local function purge_opts(opts)
+-- The nozzle, as the printer profile in PrusaSlicer says: "hf" for a High Flow
+-- profile (Prusa's CHT nozzle is its high-flow nozzle), else "standard". The purge
+-- is the same for both, as in Prusa's PrusaSlicer 3 presets (base 80, PLA 81.25 %;
+-- only the ramming differs). The kind keeps purge test readings of one nozzle from
+-- being used on the other.
+M.NOZZLE_LABEL = {standard = "standard nozzle", hf = "High Flow nozzle"}
+
+-- Returns kind, why.
+function M.nozzle_kind(config)
+    local hf = slot_list(config, "nozzle_high_flow")[1]
+    if hf == true or hf == 1 or hf == "1" then return "hf", "printer profile: high flow nozzle" end
+    local purging = tonumber(try(function() return config:value("multimaterial_purging") end))
+    if purging and purging >= 200 then return "hf", "printer profile: purging base " .. purging end
+    return "standard", "printer profile"
+end
+
+local function purge_opts(opts, config)
     return {
         floor = clampi(opts.floor, 5, 400, model.FLOOR),
         ceiling = clampi(opts.ceiling, 50, 800, 450),
         strength = clampi(opts.strength, 10, 300, 100),
+        nozzle_kind = (M.nozzle_kind(config)),
     }
 end
 
@@ -2790,7 +2818,8 @@ local function purge_matrix(config, slots, active, popts)
     local printer = try(function() return config:value("printer_model") end)
     local purging = try(function() return config:value("multimaterial_purging") end)
     local cal, info = measured.calibrate(slots, flat, n, popts.strength,
-        type(printer) == "string" and printer or nil, tonumber(purging))
+        type(printer) == "string" and printer or nil, tonumber(purging), popts.nozzle_kind,
+        tonumber(slot_list(config, "nozzle_diameter")[1]))
     if cal then return cal, n, info end
     return flat, n, nil
 end
@@ -2803,7 +2832,7 @@ function M.matrix(config, opts)
     deps()
     opts = opts or {}
     local slots = M.read_slots(config, opts)
-    return purge_matrix(config, slots, nil, purge_opts(opts))
+    return purge_matrix(config, slots, nil, purge_opts(opts, config))
 end
 
 local function calibration_line(info)
@@ -2832,10 +2861,18 @@ function M.build(config, opts, what)
         local base = try(function() return config:value("multimaterial_purging") end)
         if type(base) ~= "number" or base <= 0 then base = 80 end
         local colours, infos = slot_inputs(slots)
-        local popts = purge_opts(opts)
+        local popts = purge_opts(opts, config)
+        local kind, why = M.nozzle_kind(config)
+        local dia = tonumber(slot_list(config, "nozzle_diameter")[1])
+        report[#report + 1] = string.format("nozzle: %s%s (%s)", dia and string.format("%g mm ", dia) or "",
+            M.NOZZLE_LABEL[kind], why)
         local mult, vol, from = model.multipliers(colours, active, base, popts, infos)
         -- Measured on this printer: each slot gets the worst calibrated change into it.
         local cal_flat, cal_n, cal = purge_matrix(config, slots, active, popts)
+        if not cal and #measured.DATA > 0 then
+            report[#report + 1] = string.format("purge test readings are for another printer or nozzle "
+                .. "(%d kept); this %s uses the colour model", #measured.DATA, M.NOZZLE_LABEL[kind])
+        end
         if cal then
             mult, vol, from = {}, {}, {}
             for to = 1, cal_n do

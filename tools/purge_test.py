@@ -112,8 +112,12 @@ def find_section(configuration, key):
     return None
 
 
-def write_project(template, dst, bands, rect, offset):
-    """bands: [(slot, first_layer, [stripe flag per layer])], layers numbered from 1."""
+def write_project(template, dst, bands, rect, offset, matrix=None, name="purge test", filament=None):
+    """bands: [(slot, first_layer, [stripe flag per layer])], layers numbered from 1.
+
+    matrix: the purge matrix to print with (flattened, row = old slot); default all 0, so the
+    tower purges only each filament's minimum.
+    filament: {setting: {slot: value}} filament settings to change for some slots (e.g. tips)."""
     with zipfile.ZipFile(template) as zi:
         proj = json.loads(zi.read(PROJECT_JSON))
         rels, types = zi.read("_rels/.rels"), zi.read("[Content_Types].xml")
@@ -135,7 +139,7 @@ def write_project(template, dst, bands, rect, offset):
             vs = {"extruder": slot, "bottom_solid_layers": 3 if first == 1 else 0}
             vols.append({"id": nid + 1, "type": "ModelPart", "volume_settings": vs})
             nid += 2
-    res.append(f'<object id="{nid}" name="purge test" type="model"><components>{"".join(comps)}</components></object>')
+    res.append(f'<object id="{nid}" name="{html.escape(name)}" type="model"><components>{"".join(comps)}</components></object>')
     model = ('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" '
              'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
              'xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06">'
@@ -161,11 +165,16 @@ def write_project(template, dst, bands, rect, offset):
                    "layer_height": LAYER, "first_layer_height": {"is_percent": False, "value": LAYER}})
         pj = conf.setdefault("project_settings", {})
         n = len(pj.get("extruder_colour") or []) or 5
-        pj["wiping_volumes_matrix"] = [0.0] * (n * n)   # tower purge = each filament's minimum
+        pj["wiping_volumes_matrix"] = [float(v) for v in matrix] if matrix else [0.0] * (n * n)
         pj["wiping_volumes_use_custom_matrix"] = True
         fs = conf.setdefault("filament_settings", {})
         if "filament_purge_multiplier" in fs:
             fs["filament_purge_multiplier"] = [{"is_percent": True, "value": 100.0}] * n
+        for key, per_slot in (filament or {}).items():
+            values = list(fs[key])
+            for slot, value in per_slot.items():
+                values[slot - 1] = value
+            fs[key] = values
         for bed in c.get("beds", []):
             bed.pop("wipe_tower", None)   # tower at PrusaSlicer's default place
     tmp = Path(str(dst) + ".tmp")
@@ -347,7 +356,7 @@ def main():
         proj = json.loads(zi.read(PROJECT_JSON))
     container = proj["config_containers"][0]
     template_conf = container["configuration"]
-    flat = mx.flat_config(template_conf)
+    flat = mx.flat_config(template_conf, container)
     _, params = mx.goal_params(template_conf)
     model, n = mx.Goal().matrix(flat, params)
     colours = flat.get("extruder_colour") or []
@@ -401,7 +410,8 @@ def main():
                           layout, rect, bed, areas, flat)
     sidecar = out.with_suffix(".json")
     model100, _ = mx.Goal().matrix(flat, dict(params, strength=100))
-    write_sidecar(sidecar, Path(args.template), flat, blocks, readings, info, [model100[(a - 1) * n + (b - 1)] for a, b in chain])
+    write_sidecar(sidecar, Path(args.template), flat, blocks, readings, info, [model100[(a - 1) * n + (b - 1)] for a, b in chain],
+                  mx.Goal().nozzle(flat, params)[0])
     report(Path(args.report), out, blocks, chain, layout, readings, colours, types, checks, info, sidecar)
     print(f"wrote {out}\nreport {args.report}\nreadings {sidecar} (for tools/calibrate.py)")
     print(f"{info['height']:.1f} mm tall, {info['time']}, {info['grams']}")
@@ -431,12 +441,13 @@ def slot_filaments(flat):
     return out
 
 
-def write_sidecar(path, template, flat, blocks, readings, info, model100):
+def write_sidecar(path, template, flat, blocks, readings, info, model100, nozzle="standard"):
     data = {
         "version": 1,
         "template": template.name,
         "printer": flat.get("printer_model") or "",
         "purging": flat.get("multimaterial_purging") or 80,
+        "nozzle": nozzle, "diameter": (flat.get("nozzle_diameter") or [None])[0],
         "step": round(info["per_layer"], 1),
         "slots": slot_filaments(flat),
         "bands": [{"pair": list(b["pair"]), "model": m, "scale": b["scale"],

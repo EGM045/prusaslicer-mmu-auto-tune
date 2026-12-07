@@ -58,33 +58,42 @@ Open `project-matrix.3mf` and slice as usual. On the test prints this saved 49 m
 
 Run it again after changing a slot's colour or the purge strength. If the matrix falls short for a slot, the goal raises that slot's purge itself. It never lowers a matrix that is too high.
 
-## Measure your printer: purge test
+## Measure your printer: purge ladder
 
-The colour model is an estimate from the slot colours. `tools/purge_test.py` makes a short print (about an hour, 13 g for 12 changes) that shows what each change really needs on your printer:
-
-```bash
-python3 -I tools/purge_test.py project.3mf --slots 1234   # every change among slots 1-4
-```
-
-It takes the printer, filaments and slot colours from `project.3mf` and writes `out/purge_test.3mf` plus a reading sheet, `out/purge_test.html`. The print is a small square tube beside the normal wipe tower, one band per colour change. Every change is PrusaSlicer's own wipe-tower tool change with your settings, exactly as in a normal print. Only the purge is set to the filament's minimum, so the old colour runs into the band and fades out as it grows. Raised stripes on the tube's ends mark the purge: the first stripe is 100–200 mm³, the second 300–400, the third 500–600. Where a band stops showing the old colour is the purge that change needs.
-
-The file has MMU Auto-Tune turned off; its other settings (outer wall last, tips) are kept.
-
-### Use your readings
-
-For each band, note the purge where it first looks exactly like its clean top. Write it as the from-slot and to-slot digits, then the purge in mm³, or `>` if the band never looks clean:
+The colour model is an estimate from the slot colours. `tools/purge_ladder.py` makes three short prints that find the smallest purge each change really needs on your printer:
 
 ```bash
-python3 -I tools/calibrate.py out/purge_test.json --clean 12=250,21=110,34=>
+python3 -I tools/purge_ladder.py project.3mf --slots 1234   # every change among slots 1-4
 ```
 
-`out/purge_test.json` is written with the test print and holds every layer's reading. A purge you read is rounded up to the first layer at or above it, then one layer (about 38 mm³) is added as margin. The results go to `local/measurements.json`, kept for your printer, nozzle and the two filaments (colour, type, vendor), so they apply to any project with the same filaments. `tools/matrix.py` uses that file from then on:
+It takes the printer, filaments and slot colours from `project.3mf`. Each print is a small square tube beside the normal wipe tower, one band per colour change. Every change is purged on the tower exactly as in a normal print, with PrusaSlicer's own tool change and your settings. The three prints differ only in how much they purge: 100 %, 75 % and 50 % of the colour model (`--levels` to change). For 12 changes each print takes about 35–38 minutes and 11–15 g. The base of each tube has 1, 2 or 3 raised marks: its print number.
 
-- **A change you measured** gets your reading plus the margin. Purge strength above 100 % raises it; below 100 % never lowers it.
-- **A change that never looked clean** gets at least the band's top plus the margin. Check that print first: a band that runs 600 mm³ and stays dirty usually means a wrong slot or a blob on the nozzle.
-- **Every change you didn't measure** is raised by how far the colour model fell short on your worst change measured clean, and is never lowered. If white → black read clean at 113 + 38 = 151 mm³ against the model's 95, every unmeasured change is raised ×1.59. Measuring those changes brings them back down to what they need.
+**Reading it is pass or fail.** Look at the bottom of each band, just above the seam. **Sharp**: the band is its own colour right from the seam. **Tint**: any of the old colour in the first layers, however faint. Every band runs on well past its purge, so its top is the clean colour to compare with.
 
-A reading below the colour model saves purge; `calibrate.py` says so, and one normal print at the new values should confirm it before you rely on it.
+The reading sheet, `out/purge_ladder.html`, lists every band of every print. Click sharp or tint for each, and it writes the command that records them:
+
+```bash
+python3 -I tools/calibrate.py out/purge_ladder.json --sharp 100=12,21,... --tint 50=12,...
+```
+
+To check one fixed purge on every change instead, such as Prusa's own 65 mm³ for Core One PLA, make a single print with `--fixed 65`. It writes `out/purge_fixed65.3mf` and its own reading sheet, `out/purge_fixed65.html`, and its marks are read the same way: `--sharp 65mm3=12,21 --tint 65mm3=13`.
+
+The test files have MMU Auto-Tune turned off, because it would change the purge; its other settings (outer wall last, tips, temperatures) are kept.
+
+### What the readings do
+
+The results go to `local/measurements.json`, kept for your printer, nozzle (standard or High Flow, as the printer profile says, and its size) and the two filaments (colour, type, vendor), so they apply to any project with the same filaments. `tools/matrix.py` uses that file from then on:
+
+- **A change that printed sharp** gets the smallest purge from which it was sharp at every bigger purge too. Nothing is added: the ladder purged exactly as a normal print does. Purge strength above 100 % raises it; below 100 % never lowers it.
+- **Sharp at the smallest purge tested** means it may need even less: `calibrate.py` gives the command for a ladder with smaller purges.
+- **Tint even at the biggest purge** means the colour model is short for that change. It is raised by one more step for now, and `calibrate.py` gives the command for a follow-up ladder with bigger purges.
+- **Every change you didn't measure** is raised by how far the colour model fell short on your worst change that printed sharp, and is never lowered.
+
+### Fade test (optional)
+
+`tools/purge_test.py` prints all changes in one tube with almost no tower purge, so the old colour fades out along each band, with raised stripes every 100 mm³. It's harder to read than the ladder and its purge is spread over many layers, so its readings get one layer (about 38 mm³) of margin: `calibrate.py out/purge_test.json --clean 12=250,21=110,34=>`.
+
+### Your readings in PrusaSlicer
 
 The goal in PrusaSlicer doesn't know your readings: if the project's matrix is below its colour model for a slot, it raises that slot's purge as before (safe, more waste). To give the goal your readings too, build your own copy with them:
 
@@ -126,10 +135,12 @@ python3 -I tools/inspect.py project.3mf    # report: what the goal changes on a 
 python3 -I tools/matrix.py project.3mf     # write the per-pair purge matrix (needs lupa)
 python -I tests/check_matrix.py            # offline goal checks (needs lupa)
 python -I tests/check_model.py             # offline colour model checks (needs lupa)
-python -I tools/purge_test.py project.3mf --slots 1234   # purge test print (needs lupa)
+python3 -I tools/purge_ladder.py project.3mf --slots 1234   # purge ladder prints (needs lupa)
+python -I tests/check_ladder.py             # offline purge ladder checks (needs lupa)
+python -I tools/purge_test.py project.3mf --slots 1234   # fade test print (needs lupa)
 python3 -I tools/check_gcode.py print.gcode  # jam guard: tip forming at every colour change
 python -I tests/check_jamguard.py           # offline jam guard checks (needs lupa)
-python3 -I tools/calibrate.py out/purge_test.json --clean 12=250   # record purge test readings
+python3 -I tools/calibrate.py out/purge_ladder.json --sharp 100=12 --tint 50=12   # record readings
 python -I tests/check_measured.py           # offline calibration checks (needs lupa)
 ```
 

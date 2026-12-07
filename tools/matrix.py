@@ -47,11 +47,23 @@ def plain(v):
     return v
 
 
-def flat_config(configuration):
+def flat_config(configuration, container=None):
+    """One flat dict of the project's settings. With the config container, also the nozzle
+    from the printer's hardware setup (PrusaSlicer 3 keeps nozzle_diameter and
+    nozzle_high_flow there and hands them to print goals as per-slot lists)."""
     flat = {}
     for section in SECTIONS:
         flat.update(configuration.get(section, {}))
-    return {k: plain(v) for k, v in flat.items()}
+    flat = {k: plain(v) for k, v in flat.items()}
+    if container:
+        tools = (((container.get("preset") or {}).get("hw_config") or {}).get("tools") or {})
+        tool = tools.get("0") if isinstance(tools, dict) else (tools[0] if tools else None)
+        features = (tool or {}).get("features") or {}
+        n = len(flat.get("extruder_colour") or []) or 1
+        for key in ("nozzle_diameter", "nozzle_high_flow"):
+            if key in features and flat.get(key) is None:
+                flat[key] = [features[key]] * n
+    return flat
 
 
 class Goal:
@@ -93,6 +105,11 @@ class Goal:
     def config(self, flat):
         return self.make_config(self.lua.table_from({k: self.to_lua(v) for k, v in flat.items() if v is not None}))
 
+    def nozzle(self, flat, params=None):
+        """('standard' | 'hf', why): the nozzle the printer profile says."""
+        res = self.tune.nozzle_kind(self.config(flat))
+        return res[0], res[1]
+
     def matrix(self, flat, params):
         res = self.tune.matrix(self.config(flat), self.lua.table_from(params))
         flat_list, n = res[0], res[1]
@@ -122,7 +139,7 @@ def apply(project, goal):
     summaries = []
     for container in project["config_containers"]:
         configuration = container["configuration"]
-        flat = flat_config(configuration)
+        flat = flat_config(configuration, container)
         layer, params = goal_params(configuration)
         matrix, n = goal.matrix(flat, params)
         old = {"matrix": flat.get("wiping_volumes_matrix"), "custom": flat.get("wiping_volumes_use_custom_matrix"),
