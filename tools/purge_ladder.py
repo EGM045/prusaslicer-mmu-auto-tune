@@ -51,10 +51,8 @@ CLEAN_MODEL = 1.5     # ... and past 1.5 x the colour model ...
 CLEAN_MIN = 350       # ... and past 350 mm3: its top is the clean colour to compare with
 MARK_LAYERS = (3, 5, 7, 9)   # base layers (from 0) that stand out to number the print
 MAX_LEVELS = len(MARK_LAYERS)
-# Tip forming people report on the Prusa forum for the MMU3 (research/community_settings.md):
-# 5 cooling moves (a Core One user, from 2) and stamping 49 mm (an MK4S user, from 45; the
-# MK4S and Core One MMU3 have the same cooling tube, 45 + 20 mm, and park at 84 mm).
-TIPS = {"stock": {}, "community": {"filament_cooling_moves": 5, "filament_stamping_distance": 49.0}}
+# Tips: the goal's own tip settings (src/tune.lua M.TIPS), applied as the goal would.
+TIP_KEYS = ("filament_cooling_moves", "filament_stamping_distance", "filament_ramming_initial_delay")
 ROUNDING = 8.0        # mm3: PrusaSlicer purges in whole wipe-tower lines, so a change purges its
                       # matrix value give or take a few mm3, in this test and in every normal print
 
@@ -213,7 +211,7 @@ def verify(out, template, lines, moves, changes, wipes, stray, layout, chain, ba
 
 # --- reading sheet ------------------------------------------------------------------
 
-def sheet(path, prints, chain, colours, types, data_path, stamp, tips="stock"):
+def sheet(path, prints, chain, colours, types, data_path, stamp, tips=None):
     def sw(slot):
         c = colours[slot - 1] if slot - 1 < len(colours) else "#888888"
         return (f'<span class="sw" style="background:{html.escape(c)}"></span>{slot}'
@@ -254,9 +252,9 @@ table{{border-collapse:collapse;width:100%}} td,th{{border-bottom:1px solid var(
 pre{{background:var(--card);padding:10px;border-radius:8px;white-space:pre-wrap;word-break:break-all}}
 .scroll{{overflow-x:auto}} button{{font:inherit;padding:4px 12px}}
 </style></head><body>
-<h1>Purge ladder{" &middot; community tips" if tips != "stock" else ""}</h1>
+<h1>Purge ladder{f" &middot; tips {tips['number']} ({html.escape(tips['name'])})" if tips else ""}</h1>
 <p class="muted">{len(prints)} prints &middot; {len(chain)} colour changes each &middot; same bands in the same order in every print</p>
-{"<p><b>Tips:</b> every tested slot forms its tip with " + ", ".join(f"{html.escape(k.replace('filament_', '').replace('_', ' '))} {v:g}" for k, v in TIPS[tips].items()) + " (the project's own tips otherwise). Its readings hold for prints with these tips.</p>" if tips != "stock" else ""}
+{f"<p><b>Tips:</b> MMU Auto-Tune tip setting {tips['number']} ({html.escape(tips['name'])}): {html.escape(tips['text'])}, on every PLA slot tested. Its readings hold for prints with these tips.</p>" if tips else ""}
 <h2>How to read it</h2>
 <ol>
 <li>Each tube's base has 1, 2 or 3 raised marks on its ends: that's its print number below.</li>
@@ -317,11 +315,11 @@ def main():
     ap.add_argument("--levels", default="100,75,50", help="purge per print, %% of the colour model (default 100,75,50)")
     ap.add_argument("--fixed", type=int, metavar="MM3",
                     help="instead: one print with this purge on every change (65 = Prusa's own Core One PLA purge)")
-    ap.add_argument("--name", help="file name start (default purge_ladder, purge_ladder_tips with --tips community, "
+    ap.add_argument("--name", help="file name start (default purge_ladder, purge_ladder_tips<N> with --tips N, "
                                    "or purge_fixed<MM3> with --fixed)")
-    ap.add_argument("--tips", choices=sorted(TIPS), default="stock",
-                    help="tip forming of the tested slots: stock (the project's own) or community "
-                         "(5 cooling moves, stamping 49 mm)")
+    ap.add_argument("--tips", type=int, choices=range(4), default=0,
+                    help="MMU Auto-Tune tip setting for the PLA slots tested: 0 community (default), 1 Prusa, "
+                         "2 community + 5 s cool-down, 3 community with stamping 45")
     ap.add_argument("-d", "--out-dir", default=str(ROOT / "out"))
     ap.add_argument("--slicer", help="PrusaSlicer 3.0 executable")
     args = ap.parse_args()
@@ -348,7 +346,7 @@ def main():
     else:
         specs = [{"key": str(lv), "label": f"{lv} %", "level": lv, "fixed": None} for lv in levels]
     prefix = args.name or (f"purge_fixed{args.fixed}" if args.fixed is not None
-                           else "purge_ladder_tips" if args.tips != "stock" else "purge_ladder")
+                           else f"purge_ladder_tips{args.tips}" if args.tips else "purge_ladder")
     chain = pt.euler_order(pairs)
 
     slicer = mx.find_slicer(args.slicer)
@@ -371,7 +369,12 @@ def main():
         if types and types[a - 1] != types[b - 1]:
             print(f"warning: change {a}>{b} is {types[a - 1]} -> {types[b - 1]}; the ladder is meant for one material")
     tested = sorted({x for pair in chain for x in pair})
-    filament = {key: {slot: value for slot in tested} for key, value in TIPS[args.tips].items()}
+    tips = goal.tips(args.tips)
+    built, _, _ = goal.build(flat, dict(params, tip_step=args.tips))
+    filament = {key: {slot: v for slot, v in built[key].items() if slot in tested}
+                for key in TIP_KEYS if key in built}
+    filament = {k: v for k, v in filament.items() if v}
+    print(f"tips {tips['number']} ({tips['name']}): {tips['text']}")
     minimum = flat.get(mx.MIN_PURGE) or []
     dia = flat.get("filament_diameter") or [1.75] * n
     areas = [math.pi * (d / 2) ** 2 for d in dia]
@@ -432,7 +435,7 @@ def main():
 
     data_path = out_dir / f"{prefix}.json"
     data = {"version": 1, "ladder": True, "made": datetime.datetime.now().isoformat(timespec="seconds"),
-            "template": template.name, "tips": args.tips, "tip_settings": TIPS[args.tips], "nozzle": nozzle,
+            "template": template.name, "tips": tips, "nozzle": nozzle,
             "diameter": (flat.get("nozzle_diameter") or [None])[0],
             "printer": flat.get("printer_model") or "", "purging": flat.get("multimaterial_purging") or 80,
             "slots": pt.slot_filaments(flat),
@@ -440,7 +443,7 @@ def main():
                         "fixed": p["fixed"], "file": p["file"], "time": p["info"]["time"],
                         "grams": p["info"]["grams"], "bands": p["bands"]} for p in prints]}
     data_path.write_text(json.dumps(data, indent=1) + "\n")
-    sheet(out_dir / f"{prefix}.html", prints, chain, colours, types, data_path, data["made"], args.tips)
+    sheet(out_dir / f"{prefix}.html", prints, chain, colours, types, data_path, data["made"], tips)
     print(f"readings {data_path}\nsheet {out_dir / (prefix + '.html')}")
     sys.exit(0 if ok_all else 1)
 

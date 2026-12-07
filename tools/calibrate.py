@@ -177,7 +177,7 @@ def ladder_entries(test, sharp, tint):
         e = {"printer": test.get("printer", ""), "purging": test.get("purging"),
              "from": test["slots"][str(pair[0])], "to": test["slots"][str(pair[1])],
              "read": {str(lv): seen[lv] for lv in levels}, "model": band["model"],
-             "test": "ladder " + test.get("template", ""), "tips": test.get("tips", "stock"),
+             "test": "ladder " + test.get("template", ""), "tips": (test.get("tips") or {}).get("number") if isinstance(test.get("tips"), dict) else test.get("tips"),
              "nozzle": test.get("nozzle", "standard"), "diameter": test.get("diameter"),
              "date": datetime.date.today().isoformat()}
         note = []

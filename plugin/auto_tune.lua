@@ -1,5 +1,5 @@
 -- "MMU Auto-Tune" print goal: colour and material aware purge, per-brand temperatures,
--- full-height wipe tower and outer wall last. Walls and tip forming are left to the profile.
+-- full-height wipe tower, outer wall last and community tip settings for PLA. Walls are left to the profile.
 -- Built by tools/build.py from src/: print goals load no other files, so the
 -- modules are inlined below. Edit src/, not this file.
 
@@ -2677,17 +2677,30 @@ M.index_traits = index_traits
 -- on the tower: the first half carries nearly all of the old colour. Never below
 -- Prusa's own minimal purge (PLA 15, PETG family 35 mm3).
 M.TOWER_SHARE = 0.5
--- Tip tests (PLA only, see README). Prusa 3.0 Core One
--- MMU3 PLA: ramming delta -20 C, pause before ramming 1.5 s, 2 cooling moves at
--- 10 -> 3.5 mm/s. The -20 C is sent as M104 (no wait), so the nozzle has barely
--- cooled when the tip forms (WipeTower.cpp, 3.0-alpha15).
---   1: 4 cooling moves (Prusa KB and Core One user reports; Prusa's own PETG uses 3)
---   2: 1 + pause before ramming 5 s, so the -20 C actually reaches the tip
---   3: 2 + a 5th cooling move
-M.TIP_TESTS = {
-    {filament_cooling_moves = 4},
-    {filament_cooling_moves = 4, filament_ramming_initial_delay = 5},
-    {filament_cooling_moves = 5, filament_ramming_initial_delay = 5},
+-- Tip settings (goal setting "Tips", PLA slots only; see README and
+-- research/community_settings.md). Prusa's PrusaSlicer 3.0 Core One MMU3 PLA
+-- profile: ramming 20 C cooler, 1.5 s pause before ramming, 2 cooling moves at
+-- 10 -> 3.5 mm/s, stamping 45 mm. Ramming and its -20 C stay Prusa's in every
+-- setting. PrusaSlicer stamps before every cooling move after the first, pushing
+-- the tip back by the stamping distance + half the 20 mm cooling tube: 45 brings it
+-- back to where the ramming left it, 49 brings it 4 mm further.
+--   0 community (baseline): 5 cooling moves (a Core One user, after jams on 2) and
+--     stamping 49 (an MK4S user, same Nextruder and cooling tube, "close to perfect"
+--     on 3 PLA brands). 4 stamps per change.
+--   1 Prusa: the printer profile's own tips, nothing changed.
+--   2 community + 5 s pause before ramming (was 1.5 s), so the -20 C actually
+--     reaches the tip: for stringy or hairy tips.
+--   3 community with Prusa's stamping 45: the stamps stop where the ramming left
+--     the tip, for fat or blobby tips.
+M.TIPS = {
+    [0] = {name = "community", values = {filament_cooling_moves = 5, filament_stamping_distance = 49},
+           text = "5 cooling moves, stamping 49 mm"},
+    [1] = {name = "Prusa", values = {}, text = "the printer profile's own tips"},
+    [2] = {name = "community + cool-down",
+           values = {filament_cooling_moves = 5, filament_stamping_distance = 49, filament_ramming_initial_delay = 5},
+           text = "5 cooling moves, stamping 49 mm, 5 s pause before ramming"},
+    [3] = {name = "community, shallow stamp", values = {filament_cooling_moves = 5, filament_stamping_distance = 45},
+           text = "5 cooling moves, stamping 45 mm"},
 }
 M.TOWER_MIN = {pla = 15, petg = 35}
 
@@ -2958,12 +2971,11 @@ function M.build(config, opts, what)
         end
     end
 
-    -- 2. Temperatures per slot -------------------------------------------------
-    -- Tip forming (ramming, cooling moves, stamping, unload speeds) is left to
-    -- PrusaSlicer 3.0's own Core One MMU3 profile. It already rams 20 C cooler
-    -- (filament_ramming_temperature_delta -20) with 2 cooling moves. Hotter tips
-    -- (e.g. -5 C with 5 moves, common 2.9-era advice) string and can jam the
-    -- MMU selector, so tips only change through the opt-in tip test below.
+    -- 2. Tips and temperatures per slot ----------------------------------------
+    -- Ramming and its -20 C (filament_ramming_temperature_delta) stay Prusa's:
+    -- hotter tips (e.g. -5 C, common 2.9-era advice) string and can jam the MMU
+    -- selector. Cooling moves, stamping and the pause before ramming come from the
+    -- Tips setting (M.TIPS), on PLA slots only.
     if what.tips and (opts.tips or 1) ~= 0 then
         local per = {}
         local function set(key, i, v)
@@ -2971,15 +2983,16 @@ function M.build(config, opts, what)
             per[key][i] = v
         end
         local offset = clampi(opts.temp_offset, -30, 15, 0)
-        -- Tip test ladder for PLA (for stringy tips): one
-        -- lever per step, smallest change first. 0 leaves Prusa's profile alone.
-        local tip = M.TIP_TESTS[clampi(opts.tip_step, 0, #M.TIP_TESTS, 0)]
+        local tip_n = math.floor(clampi(opts.tip_step, 0, 3, 0))
+        local tip = M.TIPS[tip_n]
+        local tip_slots = {}
         local cur_t = slot_list(config, "temperature")
         local cur_t1 = slot_list(config, "first_layer_temperature")
         for i, s in ipairs(slots) do
             if is_active(i) and s.mmu_ok then
-                if tip and s.family == "pla" then
-                    for key, v in pairs(tip) do set(key, i, v) end
+                if s.family == "pla" and next(tip.values) then
+                    for key, v in pairs(tip.values) do set(key, i, v) end
+                    tip_slots[#tip_slots + 1] = tostring(i)
                 end
                 -- Researched brand temperature (see research/filament_profiles.json).
                 local pick = temps.pick(s)
@@ -2997,6 +3010,13 @@ function M.build(config, opts, what)
             end
         end
         for key, v in pairs(per) do out[key] = v end
+        if #tip_slots > 0 then
+            report_t[#report_t + 1] = string.format("tips %d (%s) on PLA slot%s %s: %s", tip_n, tip.name,
+                #tip_slots == 1 and "" or "s", table.concat(tip_slots, ", "), tip.text)
+        else
+            report_t[#report_t + 1] = string.format("tips %d (%s): %s", tip_n, tip.name,
+                next(tip.values) and "no PLA slot, profile tips kept" or tip.text)
+        end
     end
     if next(minimal) then
         local mp = out.filament_minimal_purge_on_wipe_tower or {}
@@ -3125,7 +3145,7 @@ info = {
     params = {
         {name = "strength", label = "Purge strength (%) - raise if colours bleed", type = "int", default = 100},
         {name = "skip", label = "Unused slots (e.g. 34 = ignore slots 3 and 4)", type = "int", default = 0},
-        {name = "tip_step", label = "Tip test: 0 = Prusa tips, 1-3 = test tips (see README)", type = "int", default = 0}
+        {name = "tip_step", label = "Tips: 0 community, 1 Prusa, 2 +5 s cool-down, 3 stamping 45 (see README)", type = "int", default = 0}
     }
 }
 

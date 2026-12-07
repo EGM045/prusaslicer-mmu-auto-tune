@@ -60,8 +60,9 @@ LABELS = {
     "filament_max_volumetric_speed": ("Max flow", "mm³/s", "Speed cap for this filament."),
     "perimeters": ("Walls", "", "More walls stop dark infill showing through light colours."),
     "external_perimeters_first": ("Outer wall first", "", "Off = outer wall printed last, for a cleaner surface."),
-    "filament_cooling_moves": ("Tip cooling moves", "", "Tip test: more in-and-out moves before unloading."),
-    "filament_ramming_initial_delay": ("Pause before ramming", "s", "Tip test: lets the nozzle cool before the tip forms."),
+    "filament_cooling_moves": ("Tip cooling moves", "", "Tips setting: in-and-out moves in the cooling tube before unloading."),
+    "filament_stamping_distance": ("Tip stamping", "mm", "Tips setting: how far the tip is pushed back toward the nozzle between cooling moves."),
+    "filament_ramming_initial_delay": ("Pause before ramming", "s", "Tips setting 2: lets the nozzle cool before the tip forms."),
     "filament_ramming_temperature_delta": ("Ramming temperature change", "°C", ""),
     "wipe_tower_no_sparse_layers": ("Skip empty tower layers", "", "Off = full-height tower, so the nozzle never drops onto a short tower."),
 }

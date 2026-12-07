@@ -86,9 +86,10 @@ check("goal turns the wipe tower on", out.get("wipe_tower") is True)
 g = Goal()
 
 
-def warnings(extra):
+def warnings(extra, tip_step=1):
+    # tip setting 1 keeps the profile's own tips, so the profile's values are what gets checked
     cfg = dict(run_modes.CONFIG, **extra)
-    _, _, warn = g.build(cfg, {})
+    _, _, warn = g.build(cfg, {"tip_step": tip_step})
     return [w for w in warn if "ramming" in w or "cooling" in w or "rams at" in w]
 
 
@@ -98,6 +99,8 @@ safe = {"filament_cooling_moves": [2] * 5, "filament_ramming_parameters": [RAM] 
 check("Prusa's Core One tip settings raise no tip warning", warnings(safe) == [], str(warnings(safe)))
 w = warnings(dict(safe, filament_cooling_moves=[2, 0, 2, 2, 2]))
 check("no cooling moves on slot 2 warns for slot 2 only", len(w) == 1 and "slot 2" in w[0], str(w))
+w = warnings(dict(safe, filament_cooling_moves=[2, 0, 2, 2, 2]), tip_step=0)
+check("tips 0 gives that PLA slot 5 cooling moves, so no warning", w == [], str(w))
 w = warnings(dict(safe, filament_ramming_parameters=[RAM, RAM, "250 100 0 0 0", RAM, RAM]))
 check("zero ramming on slot 3 warns", len(w) == 1 and "slot 3" in w[0], str(w))
 w = warnings(dict(safe, filament_ramming_temperature_delta=[-20, -20, -20, -60, -20]))
@@ -107,8 +110,38 @@ w = warnings(dict(safe, filament_ramming_temperature_delta=[-20, -20, -20, -60, 
 check("ramming at 165 C is fine when the start G-code sets M302 S155", w == [], str(w))
 w = warnings(dict(safe, filament_ramming_temperature_delta=[-20, -20, -20, -80, -20], start_gcode=core_one))
 check("ramming at 145 C warns against the start G-code's 155 C", len(w) == 1 and "155 C" in w[0], str(w))
-_, _, all_w = g.build(dict(run_modes.CONFIG, **dict(safe, filament_cooling_moves=[2, 0, 2, 2, 2])), {"skip": 2})
+_, _, all_w = g.build(dict(run_modes.CONFIG, **dict(safe, filament_cooling_moves=[2, 0, 2, 2, 2])), {"skip": 2, "tip_step": 1})
 check("a skipped slot raises no tip warning", not any("slot 2" in x for x in all_w), str(all_w))
+
+# --- the Tips setting (PLA slots only) ----------------------------------------------------
+TIP_KEYS = ("filament_cooling_moves", "filament_stamping_distance", "filament_ramming_initial_delay")
+mixed = dict(run_modes.CONFIG, filament_type=["PLA", "PLA", "PLA", "PLA", "PETG"])
+
+
+def tips(n, cfg=mixed):
+    o, rep, _ = g.build(cfg, {"tip_step": n})
+    return {k: o.get(k, {}) for k in TIP_KEYS}, rep
+
+
+t0, rep0 = tips(0)
+pla = [i for i in range(1, 6) if t0["filament_cooling_moves"].get(i) == 5]
+check("tips 0 (community, default): PLA slots get 5 cooling moves and stamping 49, pause untouched",
+      len(pla) >= 3 and all(t0["filament_stamping_distance"].get(i) == 49 for i in pla) and not t0["filament_ramming_initial_delay"],
+      str(t0))
+check("tips 0 is the default", tips(None)[0] == t0)
+check("tips never touch a PETG slot", all(5 not in t[k] for t in (t0,) for k in TIP_KEYS), str(t0))
+check("tips 0 is reported with what it sets", any(r.startswith("tips 0 (community) on PLA slots") and "5 cooling moves, stamping 49 mm" in r
+                                                  for r in rep0), str([r for r in rep0 if r.startswith("tips")]))
+t1, rep1 = tips(1)
+check("tips 1 (Prusa): nothing changed", not any(t1.values()) and any(r == "tips 1 (Prusa): the printer profile's own tips" for r in rep1))
+t2, _ = tips(2)
+check("tips 2: as 0 plus a 5 s pause before ramming",
+      all(t2["filament_ramming_initial_delay"].get(i) == 5 and t2["filament_cooling_moves"][i] == 5
+          and t2["filament_stamping_distance"][i] == 49 for i in pla))
+t3, _ = tips(3)
+check("tips 3: as 0 with stamping 45", all(t3["filament_stamping_distance"][i] == 45 and t3["filament_cooling_moves"][i] == 5 for i in pla)
+      and not t3["filament_ramming_initial_delay"])
+check("tip settings 0-3 are all different", len({str(t) for t in (t0, t1, t2, t3)}) == 4)
 
 check("tip pushes recorded: stock 2 cooling moves with one stamp back to where ramming left the tip",
       recs and recs[0]["pushes"] == [20.0, 50.0, 5.0, 20.0] and recs[0]["deepest"] == 0.0,

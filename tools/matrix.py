@@ -117,6 +117,11 @@ class Goal:
         self.last_calibration = self.tune.calibration_line(info) if info else None
         return [float(flat_list[i + 1]) for i in range(n * n)], n
 
+    def tips(self, n):
+        """The goal's tip setting n: {'number', 'name', 'text', 'values'}."""
+        t = self.tune.TIPS[n]
+        return {"number": n, "name": t.name, "text": t.text, "values": dict(t["values"].items())}
+
     def build(self, flat, params):
         what = self.lua.table_from({"purge": True, "tips": True, "safeguards": True})
         out, report, warnings = self.tune.build(self.config(flat), self.lua.table_from(params), what)

@@ -1,5 +1,5 @@
 -- "MMU Auto-Tune" print goal: colour and material aware purge, per-brand temperatures,
--- full-height wipe tower and outer wall last. Walls and tip forming are left to the profile.
+-- full-height wipe tower, outer wall last and community tip settings for PLA. Walls are left to the profile.
 
 info = {
     id = "mmu_auto_tune",
@@ -9,7 +9,7 @@ info = {
     params = {
         {name = "strength", label = "Purge strength (%) - raise if colours bleed", type = "int", default = 100},
         {name = "skip", label = "Unused slots (e.g. 34 = ignore slots 3 and 4)", type = "int", default = 0},
-        {name = "tip_step", label = "Tip test: 0 = Prusa tips, 1-3 = test tips (see README)", type = "int", default = 0}
+        {name = "tip_step", label = "Tips: 0 community, 1 Prusa, 2 +5 s cool-down, 3 stamping 45 (see README)", type = "int", default = 0}
     }
 }
 
