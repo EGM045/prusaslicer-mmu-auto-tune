@@ -10,6 +10,8 @@ not shipped, because the slicer scans every .lua file in a bundle.
     python3 -I tools/build.py --install    # also copy plugin/ into PrusaSlicer's plugin folder
     python3 -I tools/build.py --install-dir PATH   # same, to a plugin folder you choose
     python3 -I tools/build.py --sign KEY   # also write a signed dist/mmu-auto-tune-<version>-signed.zip (Plugins > Install plugin bundle)
+    python3 -I tools/build.py --measured local/measurements.json [--install]
+        # your own build with your purge test measurements, in local/plugin (never plugin/ or a zip)
 """
 import argparse
 import hashlib
@@ -26,8 +28,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 OUT = ROOT / "plugin"
+LOCAL_OUT = ROOT / "local/plugin"
+MEASURED_LINE = re.compile(r"^M\.DATA = \{\} -- MEASURED DATA.*$", re.M)
 DIST = ROOT / "dist"
-MODULES = ["purge_model", "material_db", "colour_index", "temp_table", "temps", "tune"]
+MODULES = ["purge_model", "material_db", "colour_index", "temp_table", "temps", "measured", "tune"]
 GOALS = {"auto_tune.lua": "mode_auto_tune.lua"}
 
 
@@ -61,7 +65,34 @@ def inline(code: str) -> str:
     return REQUIRE_CALL.sub(r'load_module("\1")', code)
 
 
-def build_goal(goal_src: str) -> str:
+def lua_literal(v, indent=""):
+    """JSON value as a Lua literal (strings byte-escaped, so any text is safe)."""
+    if v is None:
+        return "nil"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(float(v)) if isinstance(v, float) else str(v)
+    if isinstance(v, str):
+        return '"' + "".join(chr(b) if 32 <= b < 127 and chr(b) not in '"\\' else f"\\{b:03d}"
+                             for b in v.encode()) + '"'
+    inner = indent + "    "
+    if isinstance(v, list):
+        return "{\n" + "".join(f"{inner}{lua_literal(x, inner)},\n" for x in v) + indent + "}"
+    return "{\n" + "".join(f"{inner}[{lua_literal(str(k))}] = {lua_literal(x, inner)},\n"
+                           for k, x in v.items() if x is not None) + indent + "}"
+
+
+def measured_module(path) -> str:
+    data = json.loads(Path(path).expanduser().read_text())
+    entries = data.get("entries", []) if isinstance(data, dict) else data
+    code = (SRC / "measured.lua").read_text()
+    if not MEASURED_LINE.search(code):
+        sys.exit("build: src/measured.lua has no DATA line to fill")
+    return MEASURED_LINE.sub(lambda _: "M.DATA = " + lua_literal(entries), code), len(entries)
+
+
+def build_goal(goal_src: str, measured_code=None) -> str:
     head, body = [], goal_src.splitlines()
     # Keep the goal's header comment first.
     while body and body[0].startswith("--"):
@@ -74,7 +105,8 @@ def build_goal(goal_src: str) -> str:
         "local load_module",
     ]
     for name in MODULES:
-        code = inline((SRC / f"{name}.lua").read_text().rstrip())
+        raw = measured_code if (name == "measured" and measured_code) else (SRC / f"{name}.lua").read_text()
+        code = inline(raw.rstrip())
         parts += [f'__modules["{name}"] = function()', code, "end", ""]
     parts += [
         "load_module = function(name)",
@@ -96,19 +128,30 @@ def main():
     ap.add_argument("--install-dir", help="plugin folder to install into (implies --install)")
     ap.add_argument("--sign", metavar="KEY", help="private key: also write a signed bundle zip")
     ap.add_argument("--slicer", help="PrusaSlicer 3.0 executable for signing (default: auto-detect or $PRUSASLICER)")
+    ap.add_argument("--measured", metavar="JSON",
+                    help="build into local/plugin with these purge test measurements (from tools/calibrate.py)")
     a = ap.parse_args()
+    if a.measured and (a.zip or a.sign):
+        sys.exit("--measured builds are for your own PrusaSlicer only: the release zip is built from plugin/ without it")
 
     manifest = json.loads((OUT / "manifest.json").read_text())
     plugin_id, version = manifest["id"], manifest["version"]
 
-    for f in OUT.glob("*.lua"):
+    measured_code, out_dir = None, OUT
+    if a.measured:
+        measured_code, count = measured_module(a.measured)
+        out_dir = LOCAL_OUT
+        out_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(OUT / "manifest.json", out_dir / "manifest.json")
+        print(f"measured: {count} entries from {a.measured}")
+    for f in out_dir.glob("*.lua"):
         f.unlink()
     for out_name, src_name in GOALS.items():
-        (OUT / out_name).write_text(build_goal((SRC / src_name).read_text()))
-    files = sorted(list(OUT.glob("*.lua")) + [OUT / "manifest.json"], key=lambda p: p.name)
+        (out_dir / out_name).write_text(build_goal((SRC / src_name).read_text(), measured_code))
+    files = sorted(list(out_dir.glob("*.lua")) + [out_dir / "manifest.json"], key=lambda p: p.name)
     lines = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}" for p in files]
-    (OUT / "manifest.txt").write_text("\n".join(lines) + "\n")
-    print(f"built {plugin_id} {version}:", ", ".join(p.name for p in files))
+    (out_dir / "manifest.txt").write_text("\n".join(lines) + "\n")
+    print(f"built {plugin_id} {version} in {out_dir.relative_to(ROOT)}:", ", ".join(p.name for p in files))
 
     if a.zip:
         DIST.mkdir(exist_ok=True)
@@ -148,7 +191,7 @@ def main():
         dest = target / plugin_id
         if dest.exists():
             shutil.rmtree(dest)
-        shutil.copytree(OUT, dest)
+        shutil.copytree(out_dir, dest)
         print("installed to", dest)
 
 

@@ -13,9 +13,15 @@ local M = {}
 
 -- Fitted to reports from Prusa MMU3 0.4 users (~250-300 mm3 into white stopped
 -- bleeding; 100-175 still bled) and to a test cube that bled at black->white 150
--- and red->white 130. With floor 80 the model gives, for a Core One MMU3 0.4, PLA (mm3):
---   black->white 300, red->white 250, black->red ~125,
---   white->red 100, white->black 80, red->black 80
+-- and red->white 130. Each change gets the larger of two scores: the lightness/chroma
+-- gap fitted to those reports, and a pigment dilution score scaled to match it on
+-- black -> white (see M.extra). For a Core One MMU3 0.4, PLA, pure colours (mm3):
+--   black->white 315, red->white 362, blue->white 366, yellow->white 363,
+--   grey->white 229, black->red 316, white->red 115, red->black 114, white->black 95
+-- Smallest purge for any change. A Core One MMU3 strip test (Inland PLA, 2026-12-02)
+-- needed 85-95 mm3 before white -> black came out fully dark: the top of that
+-- range, so no change into a dark colour comes out tinted.
+M.FLOOR = 95
 M.K_LIGHTNESS = 2.2    -- mm3 per L* unit going darker -> lighter ...
 M.P_LIGHTNESS = 1.5    -- ... weighted by (L_to/100)^P, so lighter targets cost more
 M.K_SRC_CHROMA = 0.64  -- old colour's pigment bleeding into a light new colour
@@ -59,19 +65,136 @@ local function f_lab(t)
     return (24389 / 27 * t + 16) / 116
 end
 
--- sRGB hex -> CIE L* (0..100) and chroma C* (0..~130), D65 white.
-function M.lab(hexstr)
-    local r, g, b = M.parse_hex(hexstr)
-    if not r then return nil end
-    r, g, b = linear(r), linear(g), linear(b)
+-- Linear sRGB (0..1) -> CIE L*, a*, b*, D65 white.
+local function lab_linear(r, g, b)
     local x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047
     local y = 0.2126 * r + 0.7152 * g + 0.0722 * b
     local z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
     local fx, fy, fz = f_lab(x), f_lab(y), f_lab(z)
-    local L = 116 * fy - 16
-    local a = 500 * (fx - fy)
-    local bb = 200 * (fy - fz)
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+end
+
+-- sRGB hex -> CIE L* (0..100) and chroma C* (0..~130), D65 white.
+function M.lab(hexstr)
+    local r, g, b = M.parse_hex(hexstr)
+    if not r then return nil end
+    local L, a, bb = lab_linear(linear(r), linear(g), linear(b))
     return clamp(L, 0, 100), math.sqrt(a * a + bb * bb)
+end
+
+-- CIEDE2000 colour difference between two L*a*b* colours (1.0 = just noticeable).
+function M.de2000(L1, a1, b1, L2, a2, b2)
+    local rad, deg = math.pi / 180, 180 / math.pi
+    local C1, C2 = math.sqrt(a1 * a1 + b1 * b1), math.sqrt(a2 * a2 + b2 * b2)
+    local Cb7 = ((C1 + C2) / 2) ^ 7
+    local G = 0.5 * (1 - math.sqrt(Cb7 / (Cb7 + 25 ^ 7)))
+    local a1p, a2p = (1 + G) * a1, (1 + G) * a2
+    local C1p, C2p = math.sqrt(a1p * a1p + b1 * b1), math.sqrt(a2p * a2p + b2 * b2)
+    local h1 = (C1p == 0) and 0 or (math.atan(b1, a1p) * deg) % 360
+    local h2 = (C2p == 0) and 0 or (math.atan(b2, a2p) * deg) % 360
+    local dL, dC = L2 - L1, C2p - C1p
+    local dh = 0
+    if C1p * C2p ~= 0 then
+        dh = h2 - h1
+        if dh > 180 then dh = dh - 360 elseif dh < -180 then dh = dh + 360 end
+    end
+    local dH = 2 * math.sqrt(C1p * C2p) * math.sin(dh / 2 * rad)
+    local Lb, Cbp = (L1 + L2) / 2, (C1p + C2p) / 2
+    local hb = h1 + h2
+    if C1p * C2p ~= 0 then
+        if math.abs(h1 - h2) <= 180 then hb = (h1 + h2) / 2
+        elseif h1 + h2 < 360 then hb = (h1 + h2 + 360) / 2
+        else hb = (h1 + h2 - 360) / 2 end
+    end
+    local T = 1 - 0.17 * math.cos((hb - 30) * rad) + 0.24 * math.cos(2 * hb * rad)
+            + 0.32 * math.cos((3 * hb + 6) * rad) - 0.20 * math.cos((4 * hb - 63) * rad)
+    local SL = 1 + 0.015 * (Lb - 50) ^ 2 / math.sqrt(20 + (Lb - 50) ^ 2)
+    local SC, SH = 1 + 0.045 * Cbp, 1 + 0.015 * Cbp * T
+    local Cbp7 = Cbp ^ 7
+    local RT = -2 * math.sqrt(Cbp7 / (Cbp7 + 25 ^ 7)) * math.sin(60 * math.exp(-((hb - 275) / 25) ^ 2) * rad)
+    local l, c, h = dL / SL, dC / SC, dH / SH
+    return math.sqrt(l * l + c * c + h * h + RT * c * h)
+end
+
+-- Pigment dilution: how hard the old colour is to clear out of the new one.
+-- Purge washes the old filament out gradually, so the leftover share of it falls
+-- roughly exponentially with the purged volume. What matters is the share at which
+-- the leftover can no longer be seen in the new colour. Mixing follows
+-- Kubelka-Munk in three colour bands (red, green, blue): absorption adds up, so a
+-- strong blue or red pigment tints white about as hard as black does, and a
+-- red leftover shows in green even though the two are equally light.
+-- No band of a real filament is darker than black filament (~1 % reflectance),
+-- which stops a clipped hex such as #FFFF00 from absorbing infinitely.
+M.R_MIN = 0.01
+M.DE_VISIBLE = 1.0    -- CIEDE2000 just-noticeable difference
+
+local function bands(hexstr)
+    local r, g, b = M.parse_hex(hexstr)
+    if not r then return nil end
+    local R = {math.max(linear(r), M.R_MIN), math.max(linear(g), M.R_MIN), math.max(linear(b), M.R_MIN)}
+    local KS = {}
+    for i = 1, 3 do KS[i] = (1 - R[i]) ^ 2 / (2 * R[i]) end
+    return R, KS
+end
+
+local dilution_cache = {}
+
+-- ln(1 / leftover share) at which the old colour stops being visible in the new
+-- one: 0 when even pure old filament looks like the new colour.
+function M.dilution(from, to)
+    local key = tostring(from) .. ">" .. tostring(to)
+    if dilution_cache[key] then return dilution_cache[key] end
+    local _, kf = bands(from)
+    local Rt, kt = bands(to)
+    if not kf or not kt then return nil end
+    local L2, a2, b2 = lab_linear(Rt[1], Rt[2], Rt[3])
+    local function visible(share)
+        local mix = {}
+        for i = 1, 3 do
+            local k = share * kf[i] + (1 - share) * kt[i]
+            mix[i] = 1 + k - math.sqrt(k * k + 2 * k)
+        end
+        local L1, a1, b1 = lab_linear(mix[1], mix[2], mix[3])
+        return M.de2000(L1, a1, b1, L2, a2, b2) > M.DE_VISIBLE
+    end
+    local d = 0
+    if visible(1) then
+        local lo, hi = 0, math.log(1e9)
+        for _ = 1, 50 do
+            local mid = (lo + hi) / 2
+            if visible(math.exp(-mid)) then lo = mid else hi = mid end
+        end
+        d = hi
+    end
+    dilution_cache[key] = d
+    return d
+end
+
+-- The original score: lightness gap plus pigment strength of each colour.
+function M.lab_gap_extra(from, to)
+    local Lf, Cf = M.lab(from)
+    local Lt, Ct = M.lab(to)
+    if not Lf or not Lt then return nil end
+    return M.K_LIGHTNESS * math.max(0, Lt - Lf) * (Lt / 100) ^ M.P_LIGHTNESS
+         + M.K_SRC_CHROMA * Cf * (Lt / 100)
+         + M.K_DST_CHROMA * Ct * (Lf / 100)
+end
+
+-- Dilution scale: white -> black (needs only the floor) gets no extra, and
+-- black -> white gets exactly the original score, so the dilution model keeps the
+-- original's margin on the measured change and only redistributes between colours.
+M.DILUTION_ZERO = M.dilution("#FFFFFF", "#000000")
+M.K_DILUTION = M.lab_gap_extra("#000000", "#FFFFFF")
+             / (M.dilution("#000000", "#FFFFFF") - M.DILUTION_ZERO)
+
+-- Purge above the floor (mm3, before strength and traits) for one colour change:
+-- the larger of the original score and the dilution score, so no change ever gets
+-- less purge than the original model gave it.
+function M.extra(from, to)
+    local gap = M.lab_gap_extra(from, to)
+    local d = M.dilution(from, to)
+    if not gap or not d then return nil end
+    return math.max(gap, M.K_DILUTION * math.max(0, d - M.DILUTION_ZERO))
 end
 
 -- Purge volume (mm3) needed to go from colour `from` to colour `to`.
@@ -79,15 +202,11 @@ end
 -- info_from / info_to (optional): {traits = {...}, family = "pla"|"petg", type = "PLA"}.
 function M.need(from, to, opts, info_from, info_to)
     opts = opts or {}
-    local floor = opts.floor or 80
+    local floor = opts.floor or M.FLOOR
     local ceiling = opts.ceiling or 450
     local strength = (opts.strength or 100) / 100
-    local Lf, Cf = M.lab(from)
-    local Lt, Ct = M.lab(to)
-    if not Lf or not Lt then return nil end
-    local extra = M.K_LIGHTNESS * math.max(0, Lt - Lf) * (Lt / 100) ^ M.P_LIGHTNESS
-                + M.K_SRC_CHROMA * Cf * (Lt / 100)
-                + M.K_DST_CHROMA * Ct * (Lf / 100)
+    local extra = M.extra(from, to)
+    if not extra then return nil end
     local factor = 1
     local tf = (info_from and info_from.traits) or {}
     local tt = (info_to and info_to.traits) or {}
@@ -143,7 +262,7 @@ function M.multipliers(colours, active, base, opts, infos)
                     end
                 end
             end
-            worst = worst or (opts and opts.floor) or 80
+            worst = worst or (opts and opts.floor) or M.FLOOR
             vol[to] = worst
             worst_from[to] = wf
             mult[to] = math.floor(worst / base * 100 + 0.5)
@@ -157,7 +276,7 @@ end
 -- Slots without a colour or skipped get the floor so the slicer still purges.
 function M.matrix(colours, active, opts, infos)
     infos = infos or {}
-    local floor = (opts and opts.floor) or 80
+    local floor = (opts and opts.floor) or M.FLOOR
     local n = 0
     for i in pairs(colours) do if type(i) == "number" and i > n then n = i end end
     local flat = {}
@@ -2398,15 +2517,128 @@ end
 return M
 end
 
+__modules["measured"] = function()
+-- Purge measured on your printer with the purge test (tools/purge_test.py, then
+-- tools/calibrate.py). Empty in the released plugin: a local build with
+-- tools/build.py --measured fills DATA, and tools/matrix.py --measured sets it.
+--
+-- Each entry is one colour change measured on one printer:
+--   printer, purging: printer_model and multimaterial_purging (80 = 0.4 nozzle, 240 = HF 0.4)
+--   from, to: {colour = "#RRGGBB", type = "PLA", vendor = "..."}
+--   clean: purge (mm3) at the first layer of the band that looked clean, or nil
+--   above: purge (mm3) at the band's top when it never looked clean, or nil
+--   margin: added on top (mm3), one layer of the test by default
+--   model: the colour model's purge for this change at 100 % strength when measured
+local M = {}
+
+M.DATA = {} -- MEASURED DATA (tools/build.py --measured replaces this line)
+
+function M.set(data)
+    M.DATA = data or {}
+end
+
+local function hex(s)
+    if type(s) ~= "string" then return nil end
+    local h = s:match("^%s*#?(%x%x%x%x%x%x)%s*$")
+    return h and h:upper() or nil
+end
+
+local function text(s)
+    return type(s) == "string" and s:match("^%s*(.-)%s*$"):lower() or ""
+end
+
+-- A slot (from tune.read_slots) is the measured filament when colour and type
+-- match, and the vendor too when both name one.
+function M.same_filament(f, slot)
+    if type(f) ~= "table" or type(slot) ~= "table" then return false end
+    local fh, sh = hex(f.colour), hex(slot.colour)
+    if not fh or fh ~= sh then return false end
+    if text(f.type) ~= text(slot.type) then return false end
+    local fv, sv = text(f.vendor), text(slot.vendor)
+    return fv == "" or sv == "" or fv == sv
+end
+
+-- Entries measured on this printer and nozzle (a side that is unknown matches).
+function M.for_printer(printer, purging)
+    local out = {}
+    for _, e in ipairs(M.DATA) do
+        local p_ok = not e.printer or e.printer == "" or not printer or printer == "" or e.printer == printer
+        local n_ok = not e.purging or not purging or math.abs(e.purging - purging) < 0.5
+        if p_ok and n_ok and (e.clean or e.above) then out[#out + 1] = e end
+    end
+    return out
+end
+
+local function need_of(e)
+    return (e.clean or e.above) + (e.margin or 0)
+end
+
+-- How much the model fell short on the worst change measured clean (never below 1):
+-- every change that has no measurement of its own is raised by this factor. A band
+-- that never looked clean only says "more than its top" about its own change (and is
+-- more often a misread or a problem print than a real 800 mm3 need), so it raises
+-- that change alone.
+function M.scale(entries)
+    local k = 1
+    for _, e in ipairs(entries) do
+        local m = tonumber(e.model)
+        if e.clean and m and m > 0 then k = math.max(k, need_of(e) / m) end
+    end
+    return k
+end
+
+-- Calibrated purge matrix from the model's matrix (flattened, row = old slot).
+--   measured change: clean + margin, raised by the purge strength above 100 % (never lowered by it)
+--   never clean in the test: the larger of the scaled model and the band top + margin
+--   no measurement: model x scale factor (only ever raised)
+-- Returns nil when nothing was measured on this printer and nozzle.
+function M.calibrate(slots, model_flat, n, strength, printer, purging)
+    local entries = M.for_printer(printer, purging)
+    if #entries == 0 then return nil end
+    local k = M.scale(entries)
+    local sf = math.max(1, (strength or 100) / 100)
+    local flat, info = {}, {k = k, entries = #entries, measured = {}, above = {}}
+    for from = 1, n do
+        for to = 1, n do
+            local i = (from - 1) * n + to
+            local v = tonumber(model_flat[i]) or 0
+            if from ~= to then
+                local hit
+                if slots[from] and slots[to] then
+                    for _, e in ipairs(entries) do
+                        if M.same_filament(e.from, slots[from]) and M.same_filament(e.to, slots[to]) then hit = e end
+                    end
+                end
+                if hit and hit.clean then
+                    v = need_of(hit) * sf
+                    info.measured[#info.measured + 1] = {from, to}
+                elseif hit then
+                    v = math.max(v * k, need_of(hit) * sf)
+                    info.above[#info.above + 1] = {from, to}
+                else
+                    v = v * k
+                end
+                v = math.ceil(v - 1e-6)
+            end
+            flat[i] = v
+        end
+    end
+    return flat, info
+end
+
+return M
+end
+
 __modules["tune"] = function()
 -- Builds the per-slot override table for the MMU Auto-Tune print goal: colour and
 -- material aware purge, per-brand temperatures and print safeguards.
 
 -- Modules load lazily: the slicer scans every .lua file for an `info` table in a
 -- bare engine with no module loader, so loading modules at the top would abort that scan.
-local model, db, cindex, temps
+local model, db, cindex, temps, measured
 local function deps()
     if not model then
+        measured = load_module("measured")
         temps = load_module("temps")
         model = load_module("purge_model")
         db = load_module("material_db")
@@ -2535,6 +2767,52 @@ local function trait_list(t)
     return #out > 0 and (" [" .. table.concat(out, ",") .. "]") or ""
 end
 
+local function purge_opts(opts)
+    return {
+        floor = clampi(opts.floor, 5, 400, model.FLOOR),
+        ceiling = clampi(opts.ceiling, 50, 800, 450),
+        strength = clampi(opts.strength, 10, 300, 100),
+    }
+end
+
+local function slot_inputs(slots)
+    local colours, infos = {}, {}
+    for i, s in ipairs(slots) do colours[i] = s.colours; infos[i] = s end
+    return colours, infos
+end
+
+-- The colour model's purge for every pair, calibrated by purge test measurements
+-- when there are any for this printer and nozzle (src/measured.lua).
+-- Returns flat, n, info (info is nil when only the model was used).
+local function purge_matrix(config, slots, active, popts)
+    local colours, infos = slot_inputs(slots)
+    local flat, n = model.matrix(colours, active, popts, infos)
+    local printer = try(function() return config:value("printer_model") end)
+    local purging = try(function() return config:value("multimaterial_purging") end)
+    local cal, info = measured.calibrate(slots, flat, n, popts.strength,
+        type(printer) == "string" and printer or nil, tonumber(purging))
+    if cal then return cal, n, info end
+    return flat, n, nil
+end
+
+-- Purge for every pair of slots (mm3), row = old slot, column = new slot,
+-- flattened row by row: the values for PrusaSlicer's "Purging volumes" matrix.
+-- Print goals cannot set the matrix, so tools/matrix.py writes it into the project.
+-- Third value: what the calibration did (nil when nothing was measured).
+function M.matrix(config, opts)
+    deps()
+    opts = opts or {}
+    local slots = M.read_slots(config, opts)
+    return purge_matrix(config, slots, nil, purge_opts(opts))
+end
+
+local function calibration_line(info)
+    return string.format("purge calibrated by %d purge test measurement%s: %d change%s measured, %d never clean in the test, the rest x %.2f",
+        info.entries, info.entries == 1 and "" or "s", #info.measured, #info.measured == 1 and "" or "s",
+        #info.above, info.k)
+end
+M.calibration_line = calibration_line
+
 -- opts: skip (slot digits to ignore, e.g. 34), generic_silk, floor, ceiling, strength, tips (0/1: temperatures),
 --       temp_offset
 -- what: {purge = true, tips = true, safeguards = true}
@@ -2553,13 +2831,29 @@ function M.build(config, opts, what)
     if what.purge then
         local base = try(function() return config:value("multimaterial_purging") end)
         if type(base) ~= "number" or base <= 0 then base = 80 end
-        local colours, infos = {}, {}
-        for i, s in ipairs(slots) do colours[i] = s.colours; infos[i] = s end
-        local mult, vol, from = model.multipliers(colours, active, base, {
-            floor = clampi(opts.floor, 5, 400, 80),
-            ceiling = clampi(opts.ceiling, 50, 800, 450),
-            strength = clampi(opts.strength, 10, 300, 100),
-        }, infos)
+        local colours, infos = slot_inputs(slots)
+        local popts = purge_opts(opts)
+        local mult, vol, from = model.multipliers(colours, active, base, popts, infos)
+        -- Measured on this printer: each slot gets the worst calibrated change into it.
+        local cal_flat, cal_n, cal = purge_matrix(config, slots, active, popts)
+        if cal then
+            mult, vol, from = {}, {}, {}
+            for to = 1, cal_n do
+                if is_active(to) then
+                    local worst, wf
+                    for f = 1, cal_n do
+                        if f ~= to and is_active(f) then
+                            local v = cal_flat[(f - 1) * cal_n + to]
+                            if not worst or v > worst then worst, wf = v, f end
+                        end
+                    end
+                    worst = worst or popts.floor
+                    vol[to], from[to] = worst, wf
+                    mult[to] = math.ceil(worst / base * 100 - 1e-6)
+                end
+            end
+            report[#report + 1] = calibration_line(cal)
+        end
         local current = try(function() return config:value("filament_purge_multiplier") end)
         local sample = type(current) == "table" and current[1] or current
         local pm = {}
@@ -2591,8 +2885,33 @@ function M.build(config, opts, what)
             return nil
         end
         local infill_on = cfg("wipe_into_infill") == true and cfg("wiping_volumes_use_custom_matrix") == false
+        -- A custom matrix that already gives every change into a slot at least the
+        -- purge it needs (as tools/matrix.py writes it) is left to do the work: the
+        -- slot keeps its profile's minimal purge, so light-to-dark changes are not
+        -- raised to the worst change into that slot. Where the matrix is short (a
+        -- leftover matrix, or colours changed since it was written), the slot's
+        -- minimal purge is raised to the worst case as before.
+        local covered = {}
+        local project = cfg("wiping_volumes_matrix")
+        if cfg("wiping_volumes_use_custom_matrix") == true and type(project) == "table" then
+            local need, n = purge_matrix(config, slots, active, popts)
+            if #project == n * n then
+                for to = 1, n do
+                    local ok = true
+                    for from_ = 1, n do
+                        if from_ ~= to and is_active(from_) then
+                            local have = tonumber(project[(from_ - 1) * n + to]) or 0
+                            if have + 0.5 < need[(from_ - 1) * n + to] then ok = false end
+                        end
+                    end
+                    covered[to] = ok
+                end
+            end
+        end
         for i = 1, #slots do
-            if vol[i] then
+            if covered[i] and vol[i] then
+                report[#report + 1] = string.format("slot %d: purge matrix covers every change into it", i)
+            elseif vol[i] then
                 local share = vol[i]
                 if infill_on and not slots[i].traits.translucent then
                     share = math.max(M.TOWER_MIN[slots[i].family] or 15, vol[i] * M.TOWER_SHARE)
@@ -2665,6 +2984,17 @@ function M.build(config, opts, what)
         if families.pla and families.petg then
             warnings[#warnings + 1] = "PLA and PETG-type filaments in one print: they bond poorly to each other (fine for supports, weak for structure)"
         end
+        -- Tip forming. The printer forms no tip of its own on a tool change: it
+        -- expects the slicer's ramming and cooling moves to have shaped it
+        -- (Prusa-Firmware-Buddy MMU2/mmu2_mk4.cpp, ToolChangeCommonOnce), and
+        -- those only run on the wipe tower. Without the tower every change is a
+        -- bare T and the tip forms at full temperature: strings, blobs, jams.
+        -- Sequential printing with the tower on is rejected by the slicer, which
+        -- is the safe outcome.
+        out.wipe_tower = true
+        for _, w in ipairs(M.tip_warnings(config, is_active, #slots, out)) do
+            warnings[#warnings + 1] = w
+        end
         -- Keep any leftover contamination on inner walls, not the outer skin.
         -- (Print keys are per slot in 3.0: the slicer stores them as slot overrides.)
         local epf = {}
@@ -2680,6 +3010,60 @@ function M.build(config, opts, what)
 
     for _, line in ipairs(report_t) do report[#report + 1] = line end
     return out, report, warnings
+end
+
+-- Lowest nozzle temperature the Core One extrudes at (EXTRUDE_MINTEMP,
+-- Prusa-Firmware-Buddy include/marlin/Configuration_COREONE.h). M302 Snnn in the start
+-- G-code changes it for the print (Prusa's Core One start G-code sets 155).
+M.MIN_EXTRUDE_TEMP = 170
+
+function M.extrude_limit(config)
+    local limit = M.MIN_EXTRUDE_TEMP
+    local start = try(function() return config:value("start_gcode") end)
+    if type(start) == "string" then
+        for line in (start .. "\n"):gmatch("([^\n]*)\n") do
+            local s = line:gsub(";.*", ""):match("^%s*M302%s.-S(%d+)")
+            if s then limit = tonumber(s) end
+        end
+    end
+    return limit
+end
+
+-- Tip settings that make jams likely, per active slot. `out` holds what this goal
+-- sets (tip test values win over the profile).
+function M.tip_warnings(config, is_active, count, out)
+    local warn = {}
+    local limit = M.extrude_limit(config)
+    local function per_slot(key, i)
+        local mine = out and out[key]
+        if type(mine) == "table" and mine[i] ~= nil then return mine[i] end
+        return slot_list(config, key)[i]
+    end
+    for i = 1, count do
+        if is_active(i) then
+            local moves = tonumber(per_slot("filament_cooling_moves", i))
+            if moves and moves < 1 then
+                warn[#warn + 1] = string.format("slot %d has no cooling moves: its tip will string and can jam the MMU", i)
+            end
+            local ram = per_slot("filament_ramming_parameters", i)
+            if type(ram) == "string" then
+                local speeds = ram:match("^%s*[%d.]+%s+[%d.]+%s+([^|]*)") or ""
+                local total = 0
+                for v in speeds:gmatch("[%d.]+") do total = total + (tonumber(v) or 0) end
+                if total <= 0 then
+                    warn[#warn + 1] = string.format("slot %d has no ramming: its tip will not be shaped before unloading", i)
+                end
+            end
+            local delta = tonumber(per_slot("filament_ramming_temperature_delta", i))
+            local temp = tonumber(per_slot("temperature", i))
+            if delta and temp and temp + delta < limit then
+                warn[#warn + 1] = string.format(
+                    "slot %d rams at %d C, below the printer's %d C extrusion limit: the ramming would be skipped",
+                    i, temp + delta, limit)
+            end
+        end
+    end
+    return warn
 end
 
 function M.log(title, report, warnings)

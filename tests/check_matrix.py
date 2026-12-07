@@ -1,0 +1,64 @@
+# Offline checks for the purge matrix: the built goal must leave a slot's minimal purge to the
+# project's matrix only when the matrix covers every change into that slot.
+"""
+Run with a Python that has lupa installed (pip install lupa):
+  python -I tests/check_matrix.py
+"""
+import contextlib
+import io
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import run_modes  # noqa: E402
+from matrix import Goal  # noqa: E402
+
+KEY = "filament_minimal_purge_on_wipe_tower"
+BASE = dict(run_modes.CONFIG, wiping_volumes_use_custom_matrix=False, wiping_volumes_matrix=[140.0] * 25)
+for i in range(5):
+    BASE["wiping_volumes_matrix"][i * 5 + i] = 0.0
+
+failures = []
+
+
+def check(name, ok, detail=""):
+    print(("PASS " if ok else "FAIL ") + name + (f"  ({detail})" if detail else ""))
+    if not ok:
+        failures.append(name)
+
+
+def goal(config, opts=None):
+    with contextlib.redirect_stdout(io.StringIO()):
+        return run_modes.run("auto_tune.lua", opts or {}, config=config)
+
+
+matrix, n = Goal().matrix(BASE, {})
+check("matrix is 5 x 5 with a zero diagonal", n == 5 and all(matrix[i * 6] == 0 for i in range(5)))
+check("matrix: dark to light costs more than light to dark", matrix[1 * 5 + 0] > matrix[0 * 5 + 1],
+      f"black->white {matrix[1 * 5 + 0]:.0f}, white->black {matrix[0 * 5 + 1]:.0f}")
+
+off = goal(BASE)
+check("no custom matrix: every slot's minimal purge is raised", len(off.get(KEY, {})) == 5, str(off.get(KEY)))
+
+own = goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=matrix))
+check("own matrix: no minimal purge is raised", not own.get(KEY), str(own.get(KEY)))
+check("own matrix: temperatures and wall order still set",
+      "external_perimeters_first" in own and own.get("wipe_tower_no_sparse_layers") is False)
+
+stale = goal(dict(BASE, wiping_volumes_use_custom_matrix=True))
+raised = stale.get(KEY, {})
+check("leftover 140 matrix: white slot 1 raised to the worst case", raised.get(1, 0) > 140, str(raised))
+check("leftover 140 matrix: black slot 2 left to the matrix", 2 not in raised, str(raised))
+
+check("matrix of the wrong size: every slot raised",
+      len(goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=[300.0] * 16)).get(KEY, {})) == 5)
+
+stronger = goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=matrix), {"strength": 150})
+check("strength raised after the matrix was written: short slots raised", bool(stronger.get(KEY)), str(stronger.get(KEY)))
+
+weaker = goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=matrix), {"strength": 80})
+check("strength lowered: matrix still covers, nothing raised", not weaker.get(KEY), str(weaker.get(KEY)))
+
+print(f"\n{len(failures)} failed" if failures else "\nall passed")
+sys.exit(1 if failures else 0)

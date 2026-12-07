@@ -5,9 +5,15 @@ local M = {}
 
 -- Fitted to reports from Prusa MMU3 0.4 users (~250-300 mm3 into white stopped
 -- bleeding; 100-175 still bled) and to a test cube that bled at black->white 150
--- and red->white 130. With floor 80 the model gives, for a Core One MMU3 0.4, PLA (mm3):
---   black->white 300, red->white 250, black->red ~125,
---   white->red 100, white->black 80, red->black 80
+-- and red->white 130. Each change gets the larger of two scores: the lightness/chroma
+-- gap fitted to those reports, and a pigment dilution score scaled to match it on
+-- black -> white (see M.extra). For a Core One MMU3 0.4, PLA, pure colours (mm3):
+--   black->white 315, red->white 362, blue->white 366, yellow->white 363,
+--   grey->white 229, black->red 316, white->red 115, red->black 114, white->black 95
+-- Smallest purge for any change. A Core One MMU3 strip test (Inland PLA, 2026-12-02)
+-- needed 85-95 mm3 before white -> black came out fully dark: the top of that
+-- range, so no change into a dark colour comes out tinted.
+M.FLOOR = 95
 M.K_LIGHTNESS = 2.2    -- mm3 per L* unit going darker -> lighter ...
 M.P_LIGHTNESS = 1.5    -- ... weighted by (L_to/100)^P, so lighter targets cost more
 M.K_SRC_CHROMA = 0.64  -- old colour's pigment bleeding into a light new colour
@@ -51,19 +57,136 @@ local function f_lab(t)
     return (24389 / 27 * t + 16) / 116
 end
 
--- sRGB hex -> CIE L* (0..100) and chroma C* (0..~130), D65 white.
-function M.lab(hexstr)
-    local r, g, b = M.parse_hex(hexstr)
-    if not r then return nil end
-    r, g, b = linear(r), linear(g), linear(b)
+-- Linear sRGB (0..1) -> CIE L*, a*, b*, D65 white.
+local function lab_linear(r, g, b)
     local x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047
     local y = 0.2126 * r + 0.7152 * g + 0.0722 * b
     local z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
     local fx, fy, fz = f_lab(x), f_lab(y), f_lab(z)
-    local L = 116 * fy - 16
-    local a = 500 * (fx - fy)
-    local bb = 200 * (fy - fz)
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+end
+
+-- sRGB hex -> CIE L* (0..100) and chroma C* (0..~130), D65 white.
+function M.lab(hexstr)
+    local r, g, b = M.parse_hex(hexstr)
+    if not r then return nil end
+    local L, a, bb = lab_linear(linear(r), linear(g), linear(b))
     return clamp(L, 0, 100), math.sqrt(a * a + bb * bb)
+end
+
+-- CIEDE2000 colour difference between two L*a*b* colours (1.0 = just noticeable).
+function M.de2000(L1, a1, b1, L2, a2, b2)
+    local rad, deg = math.pi / 180, 180 / math.pi
+    local C1, C2 = math.sqrt(a1 * a1 + b1 * b1), math.sqrt(a2 * a2 + b2 * b2)
+    local Cb7 = ((C1 + C2) / 2) ^ 7
+    local G = 0.5 * (1 - math.sqrt(Cb7 / (Cb7 + 25 ^ 7)))
+    local a1p, a2p = (1 + G) * a1, (1 + G) * a2
+    local C1p, C2p = math.sqrt(a1p * a1p + b1 * b1), math.sqrt(a2p * a2p + b2 * b2)
+    local h1 = (C1p == 0) and 0 or (math.atan(b1, a1p) * deg) % 360
+    local h2 = (C2p == 0) and 0 or (math.atan(b2, a2p) * deg) % 360
+    local dL, dC = L2 - L1, C2p - C1p
+    local dh = 0
+    if C1p * C2p ~= 0 then
+        dh = h2 - h1
+        if dh > 180 then dh = dh - 360 elseif dh < -180 then dh = dh + 360 end
+    end
+    local dH = 2 * math.sqrt(C1p * C2p) * math.sin(dh / 2 * rad)
+    local Lb, Cbp = (L1 + L2) / 2, (C1p + C2p) / 2
+    local hb = h1 + h2
+    if C1p * C2p ~= 0 then
+        if math.abs(h1 - h2) <= 180 then hb = (h1 + h2) / 2
+        elseif h1 + h2 < 360 then hb = (h1 + h2 + 360) / 2
+        else hb = (h1 + h2 - 360) / 2 end
+    end
+    local T = 1 - 0.17 * math.cos((hb - 30) * rad) + 0.24 * math.cos(2 * hb * rad)
+            + 0.32 * math.cos((3 * hb + 6) * rad) - 0.20 * math.cos((4 * hb - 63) * rad)
+    local SL = 1 + 0.015 * (Lb - 50) ^ 2 / math.sqrt(20 + (Lb - 50) ^ 2)
+    local SC, SH = 1 + 0.045 * Cbp, 1 + 0.015 * Cbp * T
+    local Cbp7 = Cbp ^ 7
+    local RT = -2 * math.sqrt(Cbp7 / (Cbp7 + 25 ^ 7)) * math.sin(60 * math.exp(-((hb - 275) / 25) ^ 2) * rad)
+    local l, c, h = dL / SL, dC / SC, dH / SH
+    return math.sqrt(l * l + c * c + h * h + RT * c * h)
+end
+
+-- Pigment dilution: how hard the old colour is to clear out of the new one.
+-- Purge washes the old filament out gradually, so the leftover share of it falls
+-- roughly exponentially with the purged volume. What matters is the share at which
+-- the leftover can no longer be seen in the new colour. Mixing follows
+-- Kubelka-Munk in three colour bands (red, green, blue): absorption adds up, so a
+-- strong blue or red pigment tints white about as hard as black does, and a
+-- red leftover shows in green even though the two are equally light.
+-- No band of a real filament is darker than black filament (~1 % reflectance),
+-- which stops a clipped hex such as #FFFF00 from absorbing infinitely.
+M.R_MIN = 0.01
+M.DE_VISIBLE = 1.0    -- CIEDE2000 just-noticeable difference
+
+local function bands(hexstr)
+    local r, g, b = M.parse_hex(hexstr)
+    if not r then return nil end
+    local R = {math.max(linear(r), M.R_MIN), math.max(linear(g), M.R_MIN), math.max(linear(b), M.R_MIN)}
+    local KS = {}
+    for i = 1, 3 do KS[i] = (1 - R[i]) ^ 2 / (2 * R[i]) end
+    return R, KS
+end
+
+local dilution_cache = {}
+
+-- ln(1 / leftover share) at which the old colour stops being visible in the new
+-- one: 0 when even pure old filament looks like the new colour.
+function M.dilution(from, to)
+    local key = tostring(from) .. ">" .. tostring(to)
+    if dilution_cache[key] then return dilution_cache[key] end
+    local _, kf = bands(from)
+    local Rt, kt = bands(to)
+    if not kf or not kt then return nil end
+    local L2, a2, b2 = lab_linear(Rt[1], Rt[2], Rt[3])
+    local function visible(share)
+        local mix = {}
+        for i = 1, 3 do
+            local k = share * kf[i] + (1 - share) * kt[i]
+            mix[i] = 1 + k - math.sqrt(k * k + 2 * k)
+        end
+        local L1, a1, b1 = lab_linear(mix[1], mix[2], mix[3])
+        return M.de2000(L1, a1, b1, L2, a2, b2) > M.DE_VISIBLE
+    end
+    local d = 0
+    if visible(1) then
+        local lo, hi = 0, math.log(1e9)
+        for _ = 1, 50 do
+            local mid = (lo + hi) / 2
+            if visible(math.exp(-mid)) then lo = mid else hi = mid end
+        end
+        d = hi
+    end
+    dilution_cache[key] = d
+    return d
+end
+
+-- The original score: lightness gap plus pigment strength of each colour.
+function M.lab_gap_extra(from, to)
+    local Lf, Cf = M.lab(from)
+    local Lt, Ct = M.lab(to)
+    if not Lf or not Lt then return nil end
+    return M.K_LIGHTNESS * math.max(0, Lt - Lf) * (Lt / 100) ^ M.P_LIGHTNESS
+         + M.K_SRC_CHROMA * Cf * (Lt / 100)
+         + M.K_DST_CHROMA * Ct * (Lf / 100)
+end
+
+-- Dilution scale: white -> black (needs only the floor) gets no extra, and
+-- black -> white gets exactly the original score, so the dilution model keeps the
+-- original's margin on the measured change and only redistributes between colours.
+M.DILUTION_ZERO = M.dilution("#FFFFFF", "#000000")
+M.K_DILUTION = M.lab_gap_extra("#000000", "#FFFFFF")
+             / (M.dilution("#000000", "#FFFFFF") - M.DILUTION_ZERO)
+
+-- Purge above the floor (mm3, before strength and traits) for one colour change:
+-- the larger of the original score and the dilution score, so no change ever gets
+-- less purge than the original model gave it.
+function M.extra(from, to)
+    local gap = M.lab_gap_extra(from, to)
+    local d = M.dilution(from, to)
+    if not gap or not d then return nil end
+    return math.max(gap, M.K_DILUTION * math.max(0, d - M.DILUTION_ZERO))
 end
 
 -- Purge volume (mm3) needed to go from colour `from` to colour `to`.
@@ -71,15 +194,11 @@ end
 -- info_from / info_to (optional): {traits = {...}, family = "pla"|"petg", type = "PLA"}.
 function M.need(from, to, opts, info_from, info_to)
     opts = opts or {}
-    local floor = opts.floor or 80
+    local floor = opts.floor or M.FLOOR
     local ceiling = opts.ceiling or 450
     local strength = (opts.strength or 100) / 100
-    local Lf, Cf = M.lab(from)
-    local Lt, Ct = M.lab(to)
-    if not Lf or not Lt then return nil end
-    local extra = M.K_LIGHTNESS * math.max(0, Lt - Lf) * (Lt / 100) ^ M.P_LIGHTNESS
-                + M.K_SRC_CHROMA * Cf * (Lt / 100)
-                + M.K_DST_CHROMA * Ct * (Lf / 100)
+    local extra = M.extra(from, to)
+    if not extra then return nil end
     local factor = 1
     local tf = (info_from and info_from.traits) or {}
     local tt = (info_to and info_to.traits) or {}
@@ -135,7 +254,7 @@ function M.multipliers(colours, active, base, opts, infos)
                     end
                 end
             end
-            worst = worst or (opts and opts.floor) or 80
+            worst = worst or (opts and opts.floor) or M.FLOOR
             vol[to] = worst
             worst_from[to] = wf
             mult[to] = math.floor(worst / base * 100 + 0.5)
@@ -149,7 +268,7 @@ end
 -- Slots without a colour or skipped get the floor so the slicer still purges.
 function M.matrix(colours, active, opts, infos)
     infos = infos or {}
-    local floor = (opts and opts.floor) or 80
+    local floor = (opts and opts.floor) or M.FLOOR
     local n = 0
     for i in pairs(colours) do if type(i) == "number" and i > n then n = i end end
     local flat = {}

@@ -3,9 +3,10 @@
 
 -- Modules load lazily: the slicer scans every .lua file for an `info` table in a
 -- bare engine with no module loader, so loading modules at the top would abort that scan.
-local model, db, cindex, temps
+local model, db, cindex, temps, measured
 local function deps()
     if not model then
+        measured = require("measured")
         temps = require("temps")
         model = require("purge_model")
         db = require("material_db")
@@ -134,6 +135,52 @@ local function trait_list(t)
     return #out > 0 and (" [" .. table.concat(out, ",") .. "]") or ""
 end
 
+local function purge_opts(opts)
+    return {
+        floor = clampi(opts.floor, 5, 400, model.FLOOR),
+        ceiling = clampi(opts.ceiling, 50, 800, 450),
+        strength = clampi(opts.strength, 10, 300, 100),
+    }
+end
+
+local function slot_inputs(slots)
+    local colours, infos = {}, {}
+    for i, s in ipairs(slots) do colours[i] = s.colours; infos[i] = s end
+    return colours, infos
+end
+
+-- The colour model's purge for every pair, calibrated by purge test measurements
+-- when there are any for this printer and nozzle (src/measured.lua).
+-- Returns flat, n, info (info is nil when only the model was used).
+local function purge_matrix(config, slots, active, popts)
+    local colours, infos = slot_inputs(slots)
+    local flat, n = model.matrix(colours, active, popts, infos)
+    local printer = try(function() return config:value("printer_model") end)
+    local purging = try(function() return config:value("multimaterial_purging") end)
+    local cal, info = measured.calibrate(slots, flat, n, popts.strength,
+        type(printer) == "string" and printer or nil, tonumber(purging))
+    if cal then return cal, n, info end
+    return flat, n, nil
+end
+
+-- Purge for every pair of slots (mm3), row = old slot, column = new slot,
+-- flattened row by row: the values for PrusaSlicer's "Purging volumes" matrix.
+-- Print goals cannot set the matrix, so tools/matrix.py writes it into the project.
+-- Third value: what the calibration did (nil when nothing was measured).
+function M.matrix(config, opts)
+    deps()
+    opts = opts or {}
+    local slots = M.read_slots(config, opts)
+    return purge_matrix(config, slots, nil, purge_opts(opts))
+end
+
+local function calibration_line(info)
+    return string.format("purge calibrated by %d purge test measurement%s: %d change%s measured, %d never clean in the test, the rest x %.2f",
+        info.entries, info.entries == 1 and "" or "s", #info.measured, #info.measured == 1 and "" or "s",
+        #info.above, info.k)
+end
+M.calibration_line = calibration_line
+
 -- opts: skip (slot digits to ignore, e.g. 34), generic_silk, floor, ceiling, strength, tips (0/1: temperatures),
 --       temp_offset
 -- what: {purge = true, tips = true, safeguards = true}
@@ -152,13 +199,29 @@ function M.build(config, opts, what)
     if what.purge then
         local base = try(function() return config:value("multimaterial_purging") end)
         if type(base) ~= "number" or base <= 0 then base = 80 end
-        local colours, infos = {}, {}
-        for i, s in ipairs(slots) do colours[i] = s.colours; infos[i] = s end
-        local mult, vol, from = model.multipliers(colours, active, base, {
-            floor = clampi(opts.floor, 5, 400, 80),
-            ceiling = clampi(opts.ceiling, 50, 800, 450),
-            strength = clampi(opts.strength, 10, 300, 100),
-        }, infos)
+        local colours, infos = slot_inputs(slots)
+        local popts = purge_opts(opts)
+        local mult, vol, from = model.multipliers(colours, active, base, popts, infos)
+        -- Measured on this printer: each slot gets the worst calibrated change into it.
+        local cal_flat, cal_n, cal = purge_matrix(config, slots, active, popts)
+        if cal then
+            mult, vol, from = {}, {}, {}
+            for to = 1, cal_n do
+                if is_active(to) then
+                    local worst, wf
+                    for f = 1, cal_n do
+                        if f ~= to and is_active(f) then
+                            local v = cal_flat[(f - 1) * cal_n + to]
+                            if not worst or v > worst then worst, wf = v, f end
+                        end
+                    end
+                    worst = worst or popts.floor
+                    vol[to], from[to] = worst, wf
+                    mult[to] = math.ceil(worst / base * 100 - 1e-6)
+                end
+            end
+            report[#report + 1] = calibration_line(cal)
+        end
         local current = try(function() return config:value("filament_purge_multiplier") end)
         local sample = type(current) == "table" and current[1] or current
         local pm = {}
@@ -190,8 +253,33 @@ function M.build(config, opts, what)
             return nil
         end
         local infill_on = cfg("wipe_into_infill") == true and cfg("wiping_volumes_use_custom_matrix") == false
+        -- A custom matrix that already gives every change into a slot at least the
+        -- purge it needs (as tools/matrix.py writes it) is left to do the work: the
+        -- slot keeps its profile's minimal purge, so light-to-dark changes are not
+        -- raised to the worst change into that slot. Where the matrix is short (a
+        -- leftover matrix, or colours changed since it was written), the slot's
+        -- minimal purge is raised to the worst case as before.
+        local covered = {}
+        local project = cfg("wiping_volumes_matrix")
+        if cfg("wiping_volumes_use_custom_matrix") == true and type(project) == "table" then
+            local need, n = purge_matrix(config, slots, active, popts)
+            if #project == n * n then
+                for to = 1, n do
+                    local ok = true
+                    for from_ = 1, n do
+                        if from_ ~= to and is_active(from_) then
+                            local have = tonumber(project[(from_ - 1) * n + to]) or 0
+                            if have + 0.5 < need[(from_ - 1) * n + to] then ok = false end
+                        end
+                    end
+                    covered[to] = ok
+                end
+            end
+        end
         for i = 1, #slots do
-            if vol[i] then
+            if covered[i] and vol[i] then
+                report[#report + 1] = string.format("slot %d: purge matrix covers every change into it", i)
+            elseif vol[i] then
                 local share = vol[i]
                 if infill_on and not slots[i].traits.translucent then
                     share = math.max(M.TOWER_MIN[slots[i].family] or 15, vol[i] * M.TOWER_SHARE)
@@ -264,6 +352,17 @@ function M.build(config, opts, what)
         if families.pla and families.petg then
             warnings[#warnings + 1] = "PLA and PETG-type filaments in one print: they bond poorly to each other (fine for supports, weak for structure)"
         end
+        -- Tip forming. The printer forms no tip of its own on a tool change: it
+        -- expects the slicer's ramming and cooling moves to have shaped it
+        -- (Prusa-Firmware-Buddy MMU2/mmu2_mk4.cpp, ToolChangeCommonOnce), and
+        -- those only run on the wipe tower. Without the tower every change is a
+        -- bare T and the tip forms at full temperature: strings, blobs, jams.
+        -- Sequential printing with the tower on is rejected by the slicer, which
+        -- is the safe outcome.
+        out.wipe_tower = true
+        for _, w in ipairs(M.tip_warnings(config, is_active, #slots, out)) do
+            warnings[#warnings + 1] = w
+        end
         -- Keep any leftover contamination on inner walls, not the outer skin.
         -- (Print keys are per slot in 3.0: the slicer stores them as slot overrides.)
         local epf = {}
@@ -279,6 +378,60 @@ function M.build(config, opts, what)
 
     for _, line in ipairs(report_t) do report[#report + 1] = line end
     return out, report, warnings
+end
+
+-- Lowest nozzle temperature the Core One extrudes at (EXTRUDE_MINTEMP,
+-- Prusa-Firmware-Buddy include/marlin/Configuration_COREONE.h). M302 Snnn in the start
+-- G-code changes it for the print (Prusa's Core One start G-code sets 155).
+M.MIN_EXTRUDE_TEMP = 170
+
+function M.extrude_limit(config)
+    local limit = M.MIN_EXTRUDE_TEMP
+    local start = try(function() return config:value("start_gcode") end)
+    if type(start) == "string" then
+        for line in (start .. "\n"):gmatch("([^\n]*)\n") do
+            local s = line:gsub(";.*", ""):match("^%s*M302%s.-S(%d+)")
+            if s then limit = tonumber(s) end
+        end
+    end
+    return limit
+end
+
+-- Tip settings that make jams likely, per active slot. `out` holds what this goal
+-- sets (tip test values win over the profile).
+function M.tip_warnings(config, is_active, count, out)
+    local warn = {}
+    local limit = M.extrude_limit(config)
+    local function per_slot(key, i)
+        local mine = out and out[key]
+        if type(mine) == "table" and mine[i] ~= nil then return mine[i] end
+        return slot_list(config, key)[i]
+    end
+    for i = 1, count do
+        if is_active(i) then
+            local moves = tonumber(per_slot("filament_cooling_moves", i))
+            if moves and moves < 1 then
+                warn[#warn + 1] = string.format("slot %d has no cooling moves: its tip will string and can jam the MMU", i)
+            end
+            local ram = per_slot("filament_ramming_parameters", i)
+            if type(ram) == "string" then
+                local speeds = ram:match("^%s*[%d.]+%s+[%d.]+%s+([^|]*)") or ""
+                local total = 0
+                for v in speeds:gmatch("[%d.]+") do total = total + (tonumber(v) or 0) end
+                if total <= 0 then
+                    warn[#warn + 1] = string.format("slot %d has no ramming: its tip will not be shaped before unloading", i)
+                end
+            end
+            local delta = tonumber(per_slot("filament_ramming_temperature_delta", i))
+            local temp = tonumber(per_slot("temperature", i))
+            if delta and temp and temp + delta < limit then
+                warn[#warn + 1] = string.format(
+                    "slot %d rams at %d C, below the printer's %d C extrusion limit: the ramming would be skipped",
+                    i, temp + delta, limit)
+            end
+        end
+    end
+    return warn
 end
 
 function M.log(title, report, warnings)

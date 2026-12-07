@@ -3,3 +3,5 @@ dist/
 __pycache__/
 .DS_Store
 *.gcode
+# your own purge test measurements and the build made with them
+local/
