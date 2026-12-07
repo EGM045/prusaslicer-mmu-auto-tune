@@ -1,5 +1,5 @@
 -- "MMU Auto-Tune" print goal: colour and material aware purge, per-brand temperatures,
--- full-height wipe tower, outer wall last and community tip settings for PLA. Walls are left to the profile.
+-- full-height wipe tower, outer wall last and tip settings per material (community for PLA). Walls are left to the profile.
 
 info = {
     id = "mmu_auto_tune",

@@ -34,32 +34,37 @@ M.index_traits = index_traits
 -- on the tower: the first half carries nearly all of the old colour. Never below
 -- Prusa's own minimal purge (PLA 15, PETG family 35 mm3).
 M.TOWER_SHARE = 0.5
--- Tip settings (goal setting "Tips", PLA slots only; see README and
--- research/community_settings.md). Prusa's PrusaSlicer 3.0 Core One MMU3 PLA
--- profile: ramming 20 C cooler, 1.5 s pause before ramming, 2 cooling moves at
--- 10 -> 3.5 mm/s, stamping 45 mm. Ramming and its -20 C stay Prusa's in every
--- setting. PrusaSlicer stamps before every cooling move after the first, pushing
--- the tip back by the stamping distance + half the 20 mm cooling tube: 45 brings it
--- back to where the ramming left it, 49 brings it 4 mm further.
---   0 community (baseline): 5 cooling moves (a Core One user, after jams on 2) and
---     stamping 49 (an MK4S user, same Nextruder and cooling tube, "close to perfect"
---     on 3 PLA brands). 4 stamps per change.
---   1 Prusa: the printer profile's own tips, nothing changed.
---   2 community + 5 s pause before ramming (was 1.5 s), so the -20 C actually
---     reaches the tip: for stringy or hairy tips.
---   3 community with Prusa's stamping 45: the stamps stop where the ramming left
---     the tip, for fat or blobby tips.
+-- Tip settings (goal setting "Tips", per material; see README and
+-- research/material_tips.md). Prusa's PrusaSlicer 3.0 Core One MMU3 profiles:
+-- every PLA (silk, matte, PLA+, high speed, carbon) 2 cooling moves at
+-- 10 -> 3.5 mm/s, stamping 45; PETG, PCTG, CPE, PET, ASA, ABS, PC 3 cooling moves
+-- at 5 -> 2.5 mm/s, stamping 45. All: ramming 20 C cooler after a 1.5 s pause.
+-- Ramming and its -20 C stay Prusa's in every setting. PrusaSlicer stamps before
+-- every cooling move after the first, pushing the tip back by the stamping
+-- distance + half the 20 mm cooling tube: 45 brings it back to where the ramming
+-- left it, 49 brings it 4 mm further.
+--   0 community (baseline): PLA 5 cooling moves (a Core One user: the enclosure
+--     slows cooling, jams on 2) and stamping 49 (an MK4S user, "close to perfect"
+--     on 3 PLA brands). Other materials keep their profile's tips: PETG owners
+--     disagree (0-5 moves) and the one Core One ABS report fixed fat tips with
+--     FEWER moves, so nothing supports the PLA values there.
+--   1 Prusa: each filament profile's own tips, nothing changed.
+--   2 cool-down: as 0 plus a 5 s pause before ramming (was 1.5 s) on every
+--     material, so the -20 C actually reaches the tip: for stringy or hairy tips.
+--   3 shallow stamp: as 0 with Prusa's stamping 45 on PLA, for fat or blobby
+--     tips. Other materials already stamp 45.
+-- pla = values for filament type PLA, other = values for every other MMU material.
 M.TIPS = {
-    [0] = {name = "community", values = {filament_cooling_moves = 5, filament_stamping_distance = 49},
-           text = "5 cooling moves, stamping 49 mm"},
-    [1] = {name = "Prusa", values = {}, text = "the printer profile's own tips"},
+    [0] = {name = "community", pla = {filament_cooling_moves = 5, filament_stamping_distance = 49}, other = {},
+           text = "PLA 5 cooling moves, stamping 49 mm; other materials their own tips"},
+    [1] = {name = "Prusa", pla = {}, other = {}, text = "each filament profile's own tips"},
     [2] = {name = "community + cool-down",
-           values = {filament_cooling_moves = 5, filament_stamping_distance = 49, filament_ramming_initial_delay = 5},
-           text = "5 cooling moves, stamping 49 mm, 5 s pause before ramming"},
-    [3] = {name = "community, shallow stamp", values = {filament_cooling_moves = 5, filament_stamping_distance = 45},
-           text = "5 cooling moves, stamping 45 mm"},
+           pla = {filament_cooling_moves = 5, filament_stamping_distance = 49, filament_ramming_initial_delay = 5},
+           other = {filament_ramming_initial_delay = 5},
+           text = "PLA 5 cooling moves, stamping 49 mm; every material a 5 s pause before ramming"},
+    [3] = {name = "community, shallow stamp", pla = {filament_cooling_moves = 5, filament_stamping_distance = 45}, other = {},
+           text = "PLA 5 cooling moves, stamping 45 mm; other materials their own tips"},
 }
-M.TOWER_MIN = {pla = 15, petg = 35}
 
 local function try(fn)
     local ok, v = pcall(fn)
@@ -332,7 +337,7 @@ function M.build(config, opts, what)
     -- Ramming and its -20 C (filament_ramming_temperature_delta) stay Prusa's:
     -- hotter tips (e.g. -5 C, common 2.9-era advice) string and can jam the MMU
     -- selector. Cooling moves, stamping and the pause before ramming come from the
-    -- Tips setting (M.TIPS), on PLA slots only.
+    -- Tips setting (M.TIPS), per material, on every MMU slot the print uses.
     if what.tips and (opts.tips or 1) ~= 0 then
         local per = {}
         local function set(key, i, v)
@@ -347,8 +352,9 @@ function M.build(config, opts, what)
         local cur_t1 = slot_list(config, "first_layer_temperature")
         for i, s in ipairs(slots) do
             if is_active(i) and s.mmu_ok then
-                if s.family == "pla" and next(tip.values) then
-                    for key, v in pairs(tip.values) do set(key, i, v) end
+                local values = s.type == "PLA" and tip.pla or tip.other
+                if next(values) then
+                    for key, v in pairs(values) do set(key, i, v) end
                     tip_slots[#tip_slots + 1] = tostring(i)
                 end
                 -- Researched brand temperature (see research/filament_profiles.json).
@@ -368,11 +374,11 @@ function M.build(config, opts, what)
         end
         for key, v in pairs(per) do out[key] = v end
         if #tip_slots > 0 then
-            report_t[#report_t + 1] = string.format("tips %d (%s) on PLA slot%s %s: %s", tip_n, tip.name,
+            report_t[#report_t + 1] = string.format("tips %d (%s) on slot%s %s: %s", tip_n, tip.name,
                 #tip_slots == 1 and "" or "s", table.concat(tip_slots, ", "), tip.text)
         else
             report_t[#report_t + 1] = string.format("tips %d (%s): %s", tip_n, tip.name,
-                next(tip.values) and "no PLA slot, profile tips kept" or tip.text)
+                tip_n == 1 and tip.text or "no slot it changes, profile tips kept")
         end
     end
     if next(minimal) then

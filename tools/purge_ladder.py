@@ -254,7 +254,7 @@ pre{{background:var(--card);padding:10px;border-radius:8px;white-space:pre-wrap;
 </style></head><body>
 <h1>Purge ladder{f" &middot; tips {tips['number']} ({html.escape(tips['name'])})" if tips else ""}</h1>
 <p class="muted">{len(prints)} prints &middot; {len(chain)} colour changes each &middot; same bands in the same order in every print</p>
-{f"<p><b>Tips:</b> MMU Auto-Tune tip setting {tips['number']} ({html.escape(tips['name'])}): {html.escape(tips['text'])}, on every PLA slot tested. Its readings hold for prints with these tips.</p>" if tips else ""}
+{f"<p><b>Tips:</b> MMU Auto-Tune tip setting {tips['number']} ({html.escape(tips['name'])}): {html.escape(tips['text'])}, on every slot tested. Its readings hold for prints with these tips.</p>" if tips else ""}
 <h2>How to read it</h2>
 <ol>
 <li>Each tube's base has 1, 2 or 3 raised marks on its ends: that's its print number below.</li>
@@ -318,7 +318,7 @@ def main():
     ap.add_argument("--name", help="file name start (default purge_ladder, purge_ladder_tips<N> with --tips N, "
                                    "or purge_fixed<MM3> with --fixed)")
     ap.add_argument("--tips", type=int, choices=range(4), default=0,
-                    help="MMU Auto-Tune tip setting for the PLA slots tested: 0 community (default), 1 Prusa, "
+                    help="MMU Auto-Tune tip setting for the slots tested: 0 community (default), 1 Prusa, "
                          "2 community + 5 s cool-down, 3 community with stamping 45")
     ap.add_argument("-d", "--out-dir", default=str(ROOT / "out"))
     ap.add_argument("--slicer", help="PrusaSlicer 3.0 executable")

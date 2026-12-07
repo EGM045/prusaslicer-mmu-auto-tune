@@ -113,7 +113,7 @@ check("ramming at 145 C warns against the start G-code's 155 C", len(w) == 1 and
 _, _, all_w = g.build(dict(run_modes.CONFIG, **dict(safe, filament_cooling_moves=[2, 0, 2, 2, 2])), {"skip": 2, "tip_step": 1})
 check("a skipped slot raises no tip warning", not any("slot 2" in x for x in all_w), str(all_w))
 
-# --- the Tips setting (PLA slots only) ----------------------------------------------------
+# --- the Tips setting (per material) -------------------------------------------------------
 TIP_KEYS = ("filament_cooling_moves", "filament_stamping_distance", "filament_ramming_initial_delay")
 mixed = dict(run_modes.CONFIG, filament_type=["PLA", "PLA", "PLA", "PLA", "PETG"])
 
@@ -126,22 +126,41 @@ def tips(n, cfg=mixed):
 t0, rep0 = tips(0)
 pla = [i for i in range(1, 6) if t0["filament_cooling_moves"].get(i) == 5]
 check("tips 0 (community, default): PLA slots get 5 cooling moves and stamping 49, pause untouched",
-      len(pla) >= 3 and all(t0["filament_stamping_distance"].get(i) == 49 for i in pla) and not t0["filament_ramming_initial_delay"],
-      str(t0))
+      pla == [1, 2, 3, 4] and all(t0["filament_stamping_distance"].get(i) == 49 for i in pla)
+      and not t0["filament_ramming_initial_delay"], str(t0))
 check("tips 0 is the default", tips(None)[0] == t0)
-check("tips never touch a PETG slot", all(5 not in t[k] for t in (t0,) for k in TIP_KEYS), str(t0))
-check("tips 0 is reported with what it sets", any(r.startswith("tips 0 (community) on PLA slots") and "5 cooling moves, stamping 49 mm" in r
+check("tips 0 leaves the PETG slot's own tips", all(5 not in t0[k] for k in TIP_KEYS), str(t0))
+check("tips 0 is reported with what it sets", any(r.startswith("tips 0 (community) on slots 1, 2, 3, 4:")
+                                                  and "PLA 5 cooling moves, stamping 49 mm" in r
                                                   for r in rep0), str([r for r in rep0 if r.startswith("tips")]))
 t1, rep1 = tips(1)
-check("tips 1 (Prusa): nothing changed", not any(t1.values()) and any(r == "tips 1 (Prusa): the printer profile's own tips" for r in rep1))
-t2, _ = tips(2)
-check("tips 2: as 0 plus a 5 s pause before ramming",
+check("tips 1 (Prusa): nothing changed", not any(t1.values()) and any(r == "tips 1 (Prusa): each filament profile's own tips" for r in rep1))
+t2, rep2 = tips(2)
+check("tips 2: PLA as 0 plus a 5 s pause before ramming",
       all(t2["filament_ramming_initial_delay"].get(i) == 5 and t2["filament_cooling_moves"][i] == 5
           and t2["filament_stamping_distance"][i] == 49 for i in pla))
+check("tips 2: the PETG slot gets only the 5 s pause",
+      t2["filament_ramming_initial_delay"].get(5) == 5 and 5 not in t2["filament_cooling_moves"]
+      and 5 not in t2["filament_stamping_distance"], str(t2))
+check("tips 2 is reported on every slot", any(r.startswith("tips 2 (community + cool-down) on slots 1, 2, 3, 4, 5:") for r in rep2),
+      str([r for r in rep2 if r.startswith("tips")]))
 t3, _ = tips(3)
-check("tips 3: as 0 with stamping 45", all(t3["filament_stamping_distance"][i] == 45 and t3["filament_cooling_moves"][i] == 5 for i in pla)
-      and not t3["filament_ramming_initial_delay"])
+check("tips 3: PLA as 0 with stamping 45, PETG untouched",
+      all(t3["filament_stamping_distance"][i] == 45 and t3["filament_cooling_moves"][i] == 5 for i in pla)
+      and not t3["filament_ramming_initial_delay"] and all(5 not in t3[k] for k in TIP_KEYS))
 check("tip settings 0-3 are all different", len({str(t) for t in (t0, t1, t2, t3)}) == 4)
+t0p, rep0p = tips(0, dict(mixed, filament_type=["PETG", "ASA", "PC", "PCTG", "PETG"]))
+check("tips 0 with no PLA slot changes nothing and says so", not any(t0p.values())
+      and any(r == "tips 0 (community): no slot it changes, profile tips kept" for r in rep0p),
+      str([r for r in rep0p if r.startswith("tips")]))
+
+# --- which materials Prusa allows on the MMU ----------------------------------------------
+_, _, w_mat = g.build(dict(mixed, filament_type=["PLA", "HIPS", "PP", "BVOH", "PVA"]), {"tip_step": 0})
+check("HIPS, PP and PVA warn as not for the MMU; BVOH (Prusa allows it) does not",
+      all(any(f"slot {i} is {t}" in x for x in w_mat) for i, t in ((2, "HIPS"), (3, "PP"), (5, "PVA")))
+      and not any("slot 4 is BVOH" in x for x in w_mat), str(w_mat))
+t_bv, _ = tips(0, dict(mixed, filament_type=["PLA", "PLA", "PLA", "BVOH", "PETG"]))
+check("BVOH never gets the PLA tips", all(4 not in t_bv[k] for k in TIP_KEYS), str(t_bv))
 
 check("tip pushes recorded: stock 2 cooling moves with one stamp back to where ramming left the tip",
       recs and recs[0]["pushes"] == [20.0, 50.0, 5.0, 20.0] and recs[0]["deepest"] == 0.0,

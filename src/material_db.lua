@@ -32,9 +32,9 @@ M.FAMILY = {
     },
 }
 
--- filament_type -> family, plus whether Prusa allows it on the MMU at all.
--- FLEX, PVB and PA profiles carry "! single_extruder_multi_material" in their
--- Core One compatibility condition, i.e. Prusa does not ship them for the MMU.
+-- filament_type -> family, plus whether Prusa allows it on the MMU at all (Core One
+-- MMU3 presets in Prusa's profile bundle 2.5.18; research/material_tips.md). FLEX,
+-- PVB, PA, HIPS, PP and PVA+ profiles exclude the MMU; BVOH is allowed.
 M.TYPES = {
     PLA = {family = "pla", mmu = true},
     PETG = {family = "petg", mmu = true},
@@ -43,16 +43,16 @@ M.TYPES = {
     CPE = {family = "petg", mmu = true},
     ASA = {family = "petg", mmu = true},
     ABS = {family = "petg", mmu = true},
-    HIPS = {family = "petg", mmu = true},
+    HIPS = {family = "petg", mmu = false},
     PC = {family = "petg", mmu = true},
-    PP = {family = "petg", mmu = true},
+    PP = {family = "petg", mmu = false},
     PVB = {family = "pla", mmu = false},
     PA = {family = "petg", mmu = false},
     NYLON = {family = "petg", mmu = false},
     FLEX = {family = "pla", mmu = false},
     TPU = {family = "pla", mmu = false},
     PVA = {family = "pla", mmu = false},
-    BVOH = {family = "pla", mmu = false},
+    BVOH = {family = "pla", mmu = true},
 }
 
 -- Filament-name keywords -> traits that change how much purge is needed.

@@ -31,7 +31,7 @@ It's a print goal for PrusaSlicer 3.0 and the Prusa MMU3: one click to turn it o
 |---|---|---|
 | Purge strength (%) | 100 | Colours bleed: 125. Clean prints, want less waste: 80. |
 | Unused slots | 0 | Slots loaded in your MMU that this print doesn't use. Their colour would otherwise raise the purge. Type every unused slot as one number: `5` for slot 5, `45` for slots 4 and 5, `345` for slots 3, 4 and 5. |
-| Tips | 0 | How PLA tips are shaped before unloading. 0 is the community baseline; 1–3 are for tips that come out wrong. See [Tips](#tips). |
+| Tips | 0 | How filament tips are shaped before unloading. 0 is the community baseline; 1–3 are for tips that come out wrong. See [Tips](#tips). |
 
 ## What it changes
 
@@ -39,7 +39,7 @@ It's a print goal for PrusaSlicer 3.0 and the Prusa MMU3: one click to turn it o
 - **Temperatures.** Brand-matched nozzle temperatures when a slot's filament is recognised. Otherwise left alone.
 - **Wipe tower on, full height.** The tower is where PrusaSlicer shapes the filament tip (ramming, cooling moves, pulling it back) before the MMU unloads it. Without the tower the printer changes filament with no tip shaping, and a stringy tip can jam the MMU. The goal turns the tower on and prints it on every layer, so the nozzle never drops onto a short tower.
 - **Tip warnings.** Warns if a slot's filament has no cooling moves, no ramming, or would ram below the printer's extrusion limit (170 °C, or what the start G-code sets with `M302`: 155 °C in Prusa's Core One profile). The printer would then skip the ramming.
-- **Tips (PLA).** 5 cooling moves and stamping 49 mm, from what Core One and MK4S MMU3 owners report works, instead of Prusa's 2 and 45. Ramming and its 20 °C cooler nozzle stay Prusa's. See [Tips](#tips).
+- **Tips, per material.** PLA gets 5 cooling moves and stamping 49 mm, from what Core One and MK4S MMU3 owners report works, instead of Prusa's 2 and 45. PETG, ASA, ABS, PC and the other MMU materials keep their own profile's tips. Ramming and its cooler nozzle stay each profile's own. See [Tips](#tips).
 - **Outer wall last.** Leftover colour ends up on inner walls.
 
 Walls, infill, supports, speeds and the bed temperature are never touched. Turn the goal off and your profile is back exactly as it was.
@@ -120,22 +120,30 @@ Each change must be a wipe-tower tool change with the tip rammed (at least 5 mm)
 
 Before the MMU pulls a filament out, PrusaSlicer shapes its tip on the wipe tower: it rams the filament, pulls it back into the cooling tube, moves it in and out there (cooling moves) and, between cooling moves, pushes it back toward the nozzle and out again (stamping). A good tip is short and pointed. A stringy or blobby tip can jam the MMU.
 
-The **Tips** setting picks how PLA tips are shaped. Other materials keep the profile's own tips. Ramming, and the nozzle 20 °C cooler while ramming, are Prusa's in every setting.
+The **Tips** setting picks how tips are shaped. Each material gets its own baseline, from Prusa's profiles and what owners report (`research/material_tips.md`):
 
-| Tips | Name | Cooling moves | Stamping | Pause before ramming | Use it when |
-|---|---|---|---|---|---|
-| **0** | Community (default) | **5** | **49 mm** | 1.5 s | Always, to start with. |
-| 1 | Prusa | 2 | 45 mm | 1.5 s | You want Prusa's own tips, exactly as the printer profile has them. |
-| 2 | Community + cool-down | 5 | 49 mm | **5 s** | Tips come out stringy or hairy: the longer pause lets the nozzle actually cool before the tip forms. |
-| 3 | Community, shallow stamp | 5 | **45 mm** | 1.5 s | Tips come out fat or blobby: the stamps stop where the ramming left the tip instead of 4 mm further. |
+- **PLA**, including silk, matte, PLA+, high-speed and carbon PLA: Prusa gives them all the same tips. Owners report better tips with more cooling moves on the Core One (its enclosure slows cooling) and a slightly deeper stamp.
+- **PETG, PCTG, CPE, PET, ASA, ABS, PC Blend, BVOH**: Prusa already gives these 3 slower cooling moves. Owners disagree on PETG (anywhere from 0 to 5 cooling moves), and the one Core One ABS report fixed fat tips with *fewer* cooling moves, so they keep their own tips. Setting 2's longer pause applies to them too.
+- **Not for the MMU** (Prusa ships no MMU profile on the Core One): TPU/FLEX, nylon (PA), PVB, HIPS, PP, PVA. The goal leaves them alone and warns.
+
+Ramming, and the cooler nozzle while ramming, stay each filament profile's own in every setting.
+
+| Tips | Name | PLA | Other MMU materials | Use it when |
+|---|---|---|---|---|
+| **0** | Community (default) | **5** cooling moves, stamping **49 mm** | their own tips | Always, to start with. |
+| 1 | Prusa | 2 cooling moves, stamping 45 mm | their own tips | You want Prusa's own tips, exactly as each filament profile has them. |
+| 2 | Community + cool-down | 5 cooling moves, stamping 49 mm, **5 s** pause before ramming | their own tips, **5 s** pause before ramming | Tips come out stringy or hairy: the longer pause lets the nozzle actually cool before the tip forms. |
+| 3 | Community, shallow stamp | 5 cooling moves, stamping **45 mm** | their own tips | PLA tips come out fat or blobby: the stamps stop where the ramming left the tip instead of 4 mm further. |
+
+Prusa's own tips: PLA 2 cooling moves, PETG, ASA, ABS, PC and BVOH 3, all stamping 45 mm with a 1.5 s pause before ramming.
 
 What the differences do:
 
-- **Cooling moves:** each one slides the tip up and down the 20 mm cooling tube so it sets hard and thin. Prusa uses 2; a Core One owner moved to 5 after jams and got through night prints.
+- **Cooling moves:** each one slides the tip up and down the 20 mm cooling tube so it sets hard and thin. Prusa uses 2 for PLA; a Core One owner moved to 5 after jams and got through night prints.
 - **Stamping:** before every cooling move after the first, the tip is pushed back by the stamping distance plus 10 mm. At 45 mm it goes back exactly to where the ramming left it; at 49 mm it goes 4 mm further, which an MK4S owner (same Nextruder and cooling tube) found close to perfect on 3 PLA brands. With 5 cooling moves the tip is stamped 4 times.
 - **Pause before ramming:** the nozzle is set 20 °C cooler and the printer waits this long before ramming. 1.5 s is barely enough for it to cool.
 
-Each setting adds time to every colour change compared with Prusa's tips (12 PLA changes, sliced): 0 about 32 s, 3 about 31 s, 2 about 36 s. PrusaSlicer's time estimate leaves out the longer pause of setting 2, so it shows the same time as 0. Sources are listed in `research/community_settings.md`.
+Each setting adds time to every colour change compared with Prusa's tips (measured on PLA, 12 changes, sliced): 0 about 32 s, 3 about 31 s, 2 about 36 s. PrusaSlicer's time estimate leaves out the longer pause of setting 2, so it shows the same time as 0. Sources are listed in `research/material_tips.md` and `research/community_settings.md`.
 
 ## For developers
 

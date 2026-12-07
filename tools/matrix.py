@@ -120,7 +120,8 @@ class Goal:
     def tips(self, n):
         """The goal's tip setting n: {'number', 'name', 'text', 'values'}."""
         t = self.tune.TIPS[n]
-        return {"number": n, "name": t.name, "text": t.text, "values": dict(t["values"].items())}
+        return {"number": n, "name": t.name, "text": t.text,
+                "pla": dict(t["pla"].items()), "other": dict(t["other"].items())}
 
     def build(self, flat, params):
         what = self.lua.table_from({"purge": True, "tips": True, "safeguards": True})
