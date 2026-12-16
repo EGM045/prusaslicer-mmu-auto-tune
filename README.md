@@ -41,10 +41,11 @@ It's a print goal for PrusaSlicer 3.0 and the Prusa MMU3: one click to turn it o
 - **Tip warnings.** Warns if a slot's filament has no cooling moves, no ramming, or would ram below the printer's extrusion limit (170 °C, or what the start G-code sets with `M302`: 155 °C in Prusa's Core One profile). The printer would then skip the ramming.
 - **Tips, per material.** PLA gets 5 cooling moves and stamping 49 mm, from what Core One and MK4S MMU3 owners report works, instead of Prusa's 2 and 45. PETG, ASA, ABS, PC and the other MMU materials keep their own profile's tips. Ramming and its cooler nozzle stay each profile's own. See [Tips](#tips).
 - **Outer wall last.** Leftover colour ends up on inner walls.
+- **Every purge stays on the tower.** If *Wipe into infill* or *Wipe into objects* is on (Print Settings > Multi-material > Wipe options), the slicer moves part of each purge into infill, and that infill does not always print before the next wall. The goal then keeps the whole purge on the tower and shows a warning. Switch those options off for the smallest tower.
 
 Walls, infill, supports, speeds and the bed temperature are never touched. Turn the goal off and your profile is back exactly as it was.
 
-Tested on a Core One with MMU3, 0.4 mm nozzle, PrusaSlicer 3.0.0-alpha15.
+Tested on a Core One with MMU3, 0.4 mm nozzle, PrusaSlicer 3.0.0-alpha15 and 3.0.0-beta1.
 
 ## Faster prints: purge matrix (optional)
 

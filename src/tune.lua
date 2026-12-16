@@ -30,10 +30,6 @@ end
 
 local M = {}
 M.index_traits = index_traits
--- With infill purge on (set on the object by the user), share of each purge kept
--- on the tower: the first half carries nearly all of the old colour. Never below
--- Prusa's own minimal purge (PLA 15, PETG family 35 mm3).
-M.TOWER_SHARE = 0.5
 -- Tip settings (goal setting "Tips", per material; see README and
 -- research/material_tips.md). Prusa's PrusaSlicer 3.0 Core One MMU3 profiles:
 -- every PLA (silk, matte, PLA+, high speed, carbon) 2 cooling moves at
@@ -308,19 +304,25 @@ function M.build(config, opts, what)
         -- always purges at least the loaded filament's minimal purge, so raising it
         -- to the worst case makes the purge right with or without a custom matrix.
         --
-        -- Infill purge: a print goal cannot switch wipe_into_infill on (the
-        -- slicer drops it), but when the object has it on
-        -- and the custom matrix is off, the multipliers already give the full
-        -- volume, so only the dirtiest half has to stay on the tower and the
-        -- rest goes into the object's hidden infill. Otherwise the floor stays
-        -- at the full volume: it is a real tower floor, and halving it with
-        -- nowhere else to go cuts real purge.
+        -- Infill purge ("Wipe into infill" / "Wipe into objects", a Print setting
+        -- since PrusaSlicer 3.0 beta1; a print goal cannot set either). The slicer
+        -- moves only the part of a purge above the minimal purge into infill, and
+        -- on beta1 slices that infill does not always print before the next wall
+        -- (98 of 698 changes short on a 5-colour test with a full matrix, 497 with
+        -- the minimal purge halved). So with infill purge on, every slot keeps the
+        -- full worst-case purge as its tower minimum: nothing is moved, nothing is
+        -- cut, and the report tells the user to switch it off for a smaller tower.
         local function cfg(key)
             local ok, v = pcall(function() return config:value(key) end)
             if ok then return v end
             return nil
         end
-        local infill_on = cfg("wipe_into_infill") == true and cfg("wiping_volumes_use_custom_matrix") == false
+        local infill_on = cfg("wipe_into_infill") == true or cfg("wipe_into_objects") == true
+        if infill_on then
+            warnings[#warnings + 1] = "Wipe into infill/objects is on: the slicer would print part of each purge "
+                .. "after a wall, so MMU Auto-Tune keeps the whole purge on the tower. Switch it off "
+                .. "(Print Settings > Multi-material > Wipe options) for the smallest tower."
+        end
         -- A custom matrix that already gives every change into a slot at least the
         -- purge it needs (as tools/matrix.py writes it) is left to do the work: the
         -- slot keeps its profile's minimal purge, so light-to-dark changes are not
@@ -329,7 +331,7 @@ function M.build(config, opts, what)
         -- minimal purge is raised to the worst case as before.
         local covered = {}
         local project = cfg("wiping_volumes_matrix")
-        if cfg("wiping_volumes_use_custom_matrix") == true and type(project) == "table" then
+        if not infill_on and cfg("wiping_volumes_use_custom_matrix") == true and type(project) == "table" then
             local need, n = purge_matrix(config, slots, active, popts)
             if #project == n * n then
                 for to = 1, n do
@@ -348,11 +350,7 @@ function M.build(config, opts, what)
             if covered[i] and vol[i] then
                 report[#report + 1] = string.format("slot %d: purge matrix covers every change into it", i)
             elseif vol[i] then
-                local share = vol[i]
-                if infill_on and not slots[i].traits.translucent then
-                    share = math.max(M.TOWER_MIN[slots[i].family] or 15, vol[i] * M.TOWER_SHARE)
-                end
-                minimal[i] = math.floor(share + 0.5)
+                minimal[i] = math.floor(vol[i] + 0.5)
             end
         end
     end

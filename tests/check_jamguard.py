@@ -183,6 +183,26 @@ pva = dict(sol, filament_type=["PLA"] * 5, filament_soluble=[0, 0, 0, 1, 0])
 flat_pva, _ = g.matrix(pva, {"strength": 50})
 check("a slot marked soluble in its profile counts too", all(flat_pva[(f - 1) * 5 + 3] >= 240 for f in (1, 2, 3, 5)))
 
+# --- infill purge (Wipe into infill / objects on): never moves purge off the tower ---------
+for key in ("wipe_into_infill", "wipe_into_objects"):
+    ok_inf, err_inf = True, ""
+    try:
+        o_inf, rep_inf, warn_inf = g.build(dict(mixed, **{key: True}, wiping_volumes_use_custom_matrix=False), {"tip_step": 0})
+    except Exception as e:  # noqa: BLE001
+        ok_inf, err_inf, o_inf, warn_inf = False, str(e)[:200], {}, []
+    check(f"{key} on, no matrix: builds without error", ok_inf, err_inf)
+    o_plain, _, _ = g.build(dict(mixed, wipe_into_infill=False, wipe_into_objects=False, wiping_volumes_use_custom_matrix=False), {"tip_step": 0})
+    mp_inf = o_inf.get("filament_minimal_purge_on_wipe_tower", {})
+    mp_plain = o_plain.get("filament_minimal_purge_on_wipe_tower", {})
+    check(f"{key} on: every slot keeps its full tower purge (nothing moved to infill)", mp_inf == mp_plain and mp_inf, f"{mp_inf} vs {mp_plain}")
+    check(f"{key} on: warns to switch it off", any("Wipe into infill" in w for w in warn_inf), str(warn_inf)[:200])
+    # A custom matrix that covers every change normally lets slots keep the profile minimum;
+    # with infill purge on, the slicer would move everything above it, so the full floor stays.
+    m_flat, m_n = g.matrix(dict(mixed, wiping_volumes_use_custom_matrix=False), {"tip_step": 0})
+    o_cov, _, _ = g.build(dict(mixed, **{key: True}, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=m_flat), {"tip_step": 0})
+    check(f"{key} on with a covering matrix: tower minimum still the full purge",
+          o_cov.get("filament_minimal_purge_on_wipe_tower", {}) == mp_plain, str(o_cov.get("filament_minimal_purge_on_wipe_tower")))
+
 check("tip pushes recorded: stock 2 cooling moves with one stamp back to where ramming left the tip",
       recs and recs[0]["pushes"] == [20.0, 50.0, 5.0, 20.0] and recs[0]["deepest"] == 0.0,
       f"{recs[0]['pushes']} deepest {recs[0]['deepest']}" if recs else "")
