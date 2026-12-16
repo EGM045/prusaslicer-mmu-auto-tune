@@ -203,6 +203,37 @@ for key in ("wipe_into_infill", "wipe_into_objects"):
     check(f"{key} on with a covering matrix: tower minimum still the full purge",
           o_cov.get("filament_minimal_purge_on_wipe_tower", {}) == mp_plain, str(o_cov.get("filament_minimal_purge_on_wipe_tower")))
 
+# --- Tower setting: 0 = profile tower (default), 1 = compact; only ever shrinks --------------
+TOWER_KEYS = ("wipe_tower_width", "wipe_tower_extra_spacing", "wipe_tower_bridging")
+prusa_tower = dict(mixed, wipe_tower_width=60.0, wipe_tower_extra_spacing=["110%"] * 5, wipe_tower_bridging=[10.0] * 5)
+o_t0, rep_t0, _ = g.build(prusa_tower, {"tip_step": 0})
+check("tower 0 (default) leaves the tower settings alone", not any(k in o_t0 for k in TOWER_KEYS), str({k: o_t0.get(k) for k in TOWER_KEYS}))
+o_t1, rep_t1, _ = g.build(prusa_tower, {"tip_step": 0, "tower": 1})
+check("tower 1: width 60 -> 50", o_t1.get("wipe_tower_width") == 50, str(o_t1.get("wipe_tower_width")))
+check("tower 1: purge line spacing 110% -> 100 (a plain number, as the slicer reads it) on every slot",
+      o_t1.get("wipe_tower_extra_spacing") == {i: 100 for i in range(1, 6)}, str(o_t1.get("wipe_tower_extra_spacing")))
+# The real slicer gives a goal no readable percentage: a config without the key stands in for it.
+unreadable = {k: v for k, v in prusa_tower.items() if k != "wipe_tower_extra_spacing"}
+o_tu, _, _ = g.build(unreadable, {"tip_step": 0, "tower": 1})
+check("tower 1: spacing it cannot read is set to 100 (the minimum, never wider)",
+      o_tu.get("wipe_tower_extra_spacing") == {i: 100 for i in range(1, 6)}, str(o_tu.get("wipe_tower_extra_spacing")))
+check("tower 1: sparse bridges 10 -> 15 mm on every slot",
+      o_t1.get("wipe_tower_bridging") == {i: 15 for i in range(1, 6)}, str(o_t1.get("wipe_tower_bridging")))
+check("tower 1: report says what changed", any(r.startswith("tower 1 (compact): width 60 -> 50 mm, purge line spacing 110 -> 100 %") for r in rep_t1), str([r for r in rep_t1 if "tower" in r]))
+check("tower 1: purge per slot unchanged",
+      o_t1.get("filament_minimal_purge_on_wipe_tower") == o_t0.get("filament_minimal_purge_on_wipe_tower")
+      and o_t1.get("filament_purge_multiplier") == o_t0.get("filament_purge_multiplier"))
+check("tower 1: full-height tower kept", o_t1.get("wipe_tower_no_sparse_layers") is False and o_t1.get("wipe_tower") is True)
+small_tower = dict(mixed, wipe_tower_width=40.0, wipe_tower_extra_spacing=["100%"] * 5, wipe_tower_bridging=[20.0] * 5)
+o_ts, rep_ts, _ = g.build(small_tower, {"tip_step": 0, "tower": 1})
+check("tower 1 never enlarges a tower that is already smaller", not any(k in o_ts for k in TOWER_KEYS)
+      and any("already compact" in r for r in rep_ts), str({k: o_ts.get(k) for k in TOWER_KEYS}))
+o_tx, _, _ = g.build(prusa_tower, {"tip_step": 0, "tower": 7})
+check("tower out of range is clamped to 1, not an error", o_tx.get("wipe_tower_width") == 50)
+warn_mix = g.build(mixed, {"tip_step": 0})[2]
+check("PLA+PETG warning says 'loaded' and points to Unused slots",
+      any("PLA and PETG-type filaments loaded" in w and "Unused slots" in w for w in warn_mix), str(warn_mix)[:200])
+
 check("tip pushes recorded: stock 2 cooling moves with one stamp back to where ramming left the tip",
       recs and recs[0]["pushes"] == [20.0, 50.0, 5.0, 20.0] and recs[0]["deepest"] == 0.0,
       f"{recs[0]['pushes']} deepest {recs[0]['deepest']}" if recs else "")

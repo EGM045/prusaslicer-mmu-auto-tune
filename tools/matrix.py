@@ -7,7 +7,8 @@ project's purge matrix holds one value per pair, and the goal leaves it in charg
 covers every change (see src/tune.lua).
 
     python -I tools/matrix.py project.3mf             # writes project-matrix.3mf next to it
-    python -I tools/matrix.py project.3mf --slice     # also slices both and compares them
+    python -I tools/matrix.py project.3mf --slice     # also slices both, compares them and checks
+                                                      # every change against its pair's need
     python -I tools/matrix.py project.3mf --in-place  # overwrite the project
 
 Open the written project in PrusaSlicer and slice as usual. Run it again after changing a
@@ -30,6 +31,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# python -I leaves the script's folder off the import path; purge_check lives next to this file.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 SRC = ROOT / "src"
 PROJECT_JSON = "Metadata/PrusaSlicer3_project.json"
 LOCAL_MEASURED = ROOT / "local/measurements.json"
@@ -231,17 +234,16 @@ def slice_stats(slicer, project_path, workdir, label):
                        capture_output=True, text=True)
     if r.returncode != 0 or not gcode.exists():
         sys.exit(f"slicing {label} failed:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
-    lines = gcode.read_text(errors="replace").split("\n")
-    purge, changes, tools, in_wipe = 0.0, 0, set(), False
+    text = gcode.read_text(errors="replace")
+    lines = text.split("\n")
+    import purge_check  # imports this module, so not at the top
+    chs = purge_check.changes(text)
+    # Purge before the part: purge lines plus the tower lines the new filament prints
+    # right after the change (PrusaSlicer counts both).
+    purge = sum(c["wipe_mm3"] + c["after_mm3"] for c in chs) / FILAMENT_AREA
+    changes = len(chs)
+    tools = set()
     for line in lines:
-        if line.startswith("; CP TOOLCHANGE WIPE"):
-            in_wipe, changes = True, changes + 1
-        elif line.startswith("; CP TOOLCHANGE END"):
-            in_wipe = False
-        elif in_wipe and line.startswith("G1"):
-            m = re.search(r" E([\d.]+)", line)
-            if m:
-                purge += float(m.group(1))
         m = re.match(r"T(\d+)\s*(;|$)", line)
         if m:
             tools.add(int(m.group(1)) + 1)
@@ -369,6 +371,8 @@ def main():
         summaries = rewrite(src, dst, lambda p: apply(p, goal))
         if a.slice:
             stats = {"before": before, "after": slice_stats(slicer, dst, work, "after")}
+            import purge_check  # imports this module, so not at the top
+            stats["check"] = purge_check.check_project(dst, gcode=work / "after.gcode", measured=measured)
 
     for s in summaries:
         n, m = s["n"], s["matrix"]
@@ -384,10 +388,19 @@ def main():
             st = stats[k]
             print(f"{k:6}  {st['time']}  {st['grams']} g  purge {st['purge_mm3'] / 1000:.1f} cm3  "
                   f"{st['changes']} changes  slots {st['slots']}")
+        chk = stats["check"]
+        unused = [i for i in range(1, chk["loaded"] + 1) if i not in chk["used"]]
+        if unused:
+            print(f"loaded but unused: slots {unused} (with the matrix their pairs never occur and cost nothing)")
+        short = sum(k for _, k, _, _ in chk["short"])
+        print(f"check: {chk['changes']} changes, {short} below their pair's need"
+              + ("" if not short else " - DO NOT PRINT, see tools/purge_check.py"))
     report = Path(a.report).expanduser()
     report_html(report, src, dst, summaries, stats)
     print("wrote", dst)
     print("report", report)
+    if stats and stats["check"]["short"]:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

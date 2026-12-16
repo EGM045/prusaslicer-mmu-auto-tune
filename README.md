@@ -32,6 +32,7 @@ It's a print goal for PrusaSlicer 3.0 and the Prusa MMU3: one click to turn it o
 | Purge strength (%) | 100 | Colours bleed: 125. Clean prints, want less waste: 80. |
 | Unused slots | 0 | Slots loaded in your MMU that this print doesn't use. Their colour would otherwise raise the purge. Type every unused slot as one number: `5` for slot 5, `45` for slots 4 and 5, `345` for slots 3, 4 and 5. |
 | Tips | 0 | How filament tips are shaped before unloading. 0 is the community baseline; 1–3 are for tips that come out wrong. See [Tips](#tips). |
+| Tower | 0 | 0 keeps your profile's wipe tower. 1 makes it smaller: 50 mm wide, purge lines at 100 % spacing, sparse layers bridging up to 15 mm. Less filament and time, but a lighter, less stable tower. See [Tower size](#tower-size). |
 
 ## What it changes
 
@@ -59,6 +60,19 @@ python3 -I tools/matrix.py project.3mf --slice   # writes project-matrix.3mf and
 Open `project-matrix.3mf` and slice as usual. On the test prints this saved 49 minutes and 46 g (torture bin, 20h04 → 19h15) and 35 minutes and 33 g (Benchy, 8h23 → 7h48), with no change getting less purge than the colour model asks for. Slots the print doesn't use no longer matter, so **Unused slots** can stay at 0.
 
 Run it again after changing a slot's colour or the purge strength. If the matrix falls short for a slot, the goal raises that slot's purge itself. It never lowers a matrix that is too high.
+
+With `--slice` it also checks the sliced G-code: every colour change must get at least its pair's purge, counting the tower lines printed right after the change and before any wall. It lists the slots that are loaded but never used (with the matrix they cost nothing) and stops with an error if any change is short. The same check runs on its own:
+
+```bash
+python3 -I tools/purge_check.py project-matrix.3mf              # slice and check every change
+python3 -I tools/purge_check.py --compare before.gcode after.gcode   # no change got less purge
+```
+
+## Tower size
+
+Most of the tower is not purge. On the 4-colour Benchy below, the purge lines are 1.1 g of the tower's 22.7 g; the rest is ramming, walls, and sparse layers that keep every layer as deep as the deepest layer above it. **Tower 1** shrinks that part only: the tower is 50 mm wide (Prusa's profiles use 60), purge lines are packed at 100 % spacing (the slicer's minimum; profiles use 110 %), and the sparse layers bridge up to 15 mm between supports (profiles use 10). The purge for every change, the tip shaping and the full-height tower stay exactly the same. A profile setting that is already more compact is left as it is.
+
+Measured on PrusaSlicer 3.0 beta1 with the purge matrix: 1.9 g less on a 4-colour Benchy with 6 changes (28.3 → 26.5 g, 2 minutes faster), 2.2 g on a Benchy with 400 changes and 3.8 g on a bin with 698. A lighter tower is easier to knock over, so watch the first layers of a tall print. `tools/tower_parts.py print.gcode` shows where a tower's filament goes (purge, ramming, sparse layers, walls).
 
 ## Measure your printer: purge ladder
 
@@ -155,6 +169,9 @@ python3 -I tools/build.py --zip            # build plugin/ and the release zip
 python3 -I tools/build.py --sign KEY.pem   # also the signed zip
 python3 -I tools/inspect.py project.3mf    # report: what the goal changes on a project
 python3 -I tools/matrix.py project.3mf     # write the per-pair purge matrix (needs lupa)
+python3 -I tools/purge_check.py project.3mf  # every change gets its pair's purge (needs lupa)
+python3 -I tools/tower_parts.py print.gcode  # tower filament: purge, ramming, sparse, walls
+python -I tests/check_purge_tools.py         # offline purge check tests
 python -I tests/check_matrix.py            # offline goal checks (needs lupa)
 python -I tests/check_model.py             # offline colour model checks (needs lupa)
 python3 -I tools/purge_ladder.py project.3mf --slots 1234   # purge ladder prints (needs lupa)

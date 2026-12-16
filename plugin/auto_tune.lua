@@ -2685,6 +2685,10 @@ end
 
 local M = {}
 M.index_traits = index_traits
+-- Tower setting 1 (opt-in): measured on PrusaSlicer 3.0 beta1 with per-pair
+-- purges, -1.9 g on a 6-change Benchy, -2.2 g on a 400-change Benchy, -3.8 g on
+-- a 698-change bin (research/v2_design.md section 3).
+M.COMPACT_TOWER = {width = 50, spacing = 100, bridging = 15}
 -- Tip settings (goal setting "Tips", per material; see README and
 -- research/material_tips.md). Prusa's PrusaSlicer 3.0 Core One MMU3 profiles:
 -- every PLA (silk, matte, PLA+, high speed, carbon) 2 cooling moves at
@@ -2963,8 +2967,8 @@ function M.build(config, opts, what)
         -- since PrusaSlicer 3.0 beta1; a print goal cannot set either). The slicer
         -- moves only the part of a purge above the minimal purge into infill, and
         -- on beta1 slices that infill does not always print before the next wall
-        -- (98 of 698 changes short on a 5-colour test with a full matrix, 497 with
-        -- the minimal purge halved). So with infill purge on, every slot keeps the
+        -- (11 of 698 changes short on a 5-colour test with a full matrix, counting
+        -- the tower lines printed before the part; tools/purge_check.py). So with infill purge on, every slot keeps the
         -- full worst-case purge as its tower minimum: nothing is moved, nothing is
         -- cut, and the report tells the user to switch it off for a smaller tower.
         local function cfg(key)
@@ -3079,7 +3083,8 @@ function M.build(config, opts, what)
             end
         end
         if families.pla and families.petg then
-            warnings[#warnings + 1] = "PLA and PETG-type filaments in one print: they bond poorly to each other (fine for supports, weak for structure)"
+            warnings[#warnings + 1] = "PLA and PETG-type filaments loaded: if the print uses both, they bond poorly to each other "
+                .. "(fine for supports, weak for structure). A loaded slot the print does not use: list it in Unused slots"
         end
         -- Tip forming. The printer forms no tip of its own on a tool change: it
         -- expects the slicer's ramming and cooling moves to have shaped it
@@ -3102,6 +3107,40 @@ function M.build(config, opts, what)
         -- the print. A full tower costs material but avoids collisions and layer
         -- shifts. Global print key, so a plain value (a per-slot table is dropped).
         out.wipe_tower_no_sparse_layers = false
+        -- Tower 1 (opt-in, default 0 = the profile's tower): a smaller tower body.
+        -- Each setting only moves toward the compact value, never away from it:
+        -- width 50 mm, purge lines at 100 % spacing, 15 mm sparse bridges. The
+        -- purge itself is unchanged; the risk is a less stable tower (see README).
+        if math.floor(clampi(opts.tower, 0, 1, 0)) == 1 then
+            local changed = {}
+            local width = tonumber(try(function() return config:value("wipe_tower_width") end))
+            if width and width > M.COMPACT_TOWER.width then
+                out.wipe_tower_width = M.COMPACT_TOWER.width
+                changed[#changed + 1] = string.format("width %g -> %g mm", width, M.COMPACT_TOWER.width)
+            end
+            -- A goal cannot read a percentage (PrusaSlicer 3.0 beta1 gives Lua an
+            -- opaque value), but 100 % is the slicer's minimum spacing, so writing it
+            -- never spreads the lines out. The slicer takes a plain number here.
+            local spacing = try(function() return config:value("wipe_tower_extra_spacing") end)
+            local sp = type(spacing) == "table" and spacing[1] or spacing
+            local sp_n = tonumber(type(sp) == "string" and sp:match("[%d.]+") or sp)
+            if not sp_n or sp_n > M.COMPACT_TOWER.spacing then
+                local v = {}
+                for i = 1, #slots do v[i] = M.COMPACT_TOWER.spacing end
+                out.wipe_tower_extra_spacing = v
+                changed[#changed + 1] = string.format("purge line spacing %s-> %g %% (the slicer's minimum)",
+                    sp_n and string.format("%g ", sp_n) or "", M.COMPACT_TOWER.spacing)
+            end
+            local bridging = try(function() return config:value("wipe_tower_bridging") end)
+            local br = tonumber(type(bridging) == "table" and bridging[1] or bridging)
+            if br and br < M.COMPACT_TOWER.bridging then
+                local v = {}
+                for i = 1, #slots do v[i] = M.COMPACT_TOWER.bridging end
+                out.wipe_tower_bridging = v
+                changed[#changed + 1] = string.format("sparse bridges %g -> %g mm", br, M.COMPACT_TOWER.bridging)
+            end
+            report[#report + 1] = "tower 1 (compact): " .. (#changed > 0 and table.concat(changed, ", ") or "already compact, nothing changed")
+        end
         -- Walls are left to the print profile.
     end
 
@@ -3185,7 +3224,8 @@ info = {
     params = {
         {name = "strength", label = "Purge strength (%) - raise if colours bleed", type = "int", default = 100},
         {name = "skip", label = "Unused slots (e.g. 34 = ignore slots 3 and 4)", type = "int", default = 0},
-        {name = "tip_step", label = "Tips: 0 community, 1 Prusa, 2 +5 s cool-down, 3 stamping 45 (see README)", type = "int", default = 0}
+        {name = "tip_step", label = "Tips: 0 community, 1 Prusa, 2 +5 s cool-down, 3 stamping 45 (see README)", type = "int", default = 0},
+        {name = "tower", label = "Tower: 0 profile, 1 compact (smaller, less stable; see README)", type = "int", default = 0}
     }
 }
 

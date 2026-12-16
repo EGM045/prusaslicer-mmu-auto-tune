@@ -168,12 +168,28 @@ def parse_gcode(path):
         return dens[t] if t < len(dens) else dens[0]
 
     changes, cur, z, state, chg = [], None, 0.0, None, None
+    # After END the new filament prints the layer's own tower lines before the part;
+    # PrusaSlicer counts them as purge (WipeTower save_on_last_wipe / generate), so they
+    # are added to the change's purge until the first line of another type.
+    tail, tail_type = None, None
     e_re = re.compile(r"\bE(-?[\d.]+)")
     for line in text.splitlines():
+        if tail is not None:
+            if line.startswith(";TYPE:"):
+                tail_type = line[6:].strip()
+                if tail_type not in ("Wipe tower", "Custom"):
+                    tail = None
+            elif line.startswith("; CP TOOLCHANGE START"):
+                tail = None
+            elif tail_type == "Wipe tower" and line.startswith("G1"):
+                m = e_re.search(line)
+                if m and float(m.group(1)) > 0:
+                    tail["tower_mm"] += float(m.group(1))
         if line.startswith(";Z:"):
             z = float(line[3:])
         elif line.startswith("; CP TOOLCHANGE START"):
-            chg = {"from": cur, "to": None, "z": z, "ram_mm": 0.0, "load_mm": 0.0, "purge_mm": 0.0, "retracted": False}
+            chg = {"from": cur, "to": None, "z": z, "ram_mm": 0.0, "load_mm": 0.0, "purge_mm": 0.0,
+                   "tower_mm": 0.0, "retracted": False}
             state = None
         elif chg is not None and line.startswith("; CP TOOLCHANGE UNLOAD"):
             state = "unload"
@@ -184,6 +200,7 @@ def parse_gcode(path):
         elif chg is not None and line.startswith("; CP TOOLCHANGE END"):
             if chg["to"] is not None:
                 changes.append(chg)
+                tail, tail_type = chg, None
             chg, state = None, None
         elif re.match(r"^T\d+\s*$", line):
             t = int(line[1:])
@@ -211,7 +228,8 @@ def parse_gcode(path):
         old = c["from"] if c["from"] is not None else c["to"]
         c["ram_mm3"] = c["ram_mm"] * area(old)
         c["load_mm3"] = c["load_mm"] * area(c["to"])
-        c["purge_mm3"] = c["purge_mm"] * area(c["to"])
+        # Purge before the part: purge lines plus the tower lines right after END.
+        c["purge_mm3"] = (c["purge_mm"] + c["tower_mm"]) * area(c["to"])
         c["purge_g"] = c["purge_mm3"] / 1000 * dens_of(c["to"])
         c["load_g"] = c["load_mm3"] / 1000 * dens_of(c["to"])
         c["ram_g"] = c["ram_mm3"] / 1000 * dens_of(old)
