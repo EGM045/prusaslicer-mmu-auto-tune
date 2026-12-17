@@ -2613,14 +2613,54 @@ end
 -- Calibrated purge matrix from the model's matrix (flattened, row = old slot).
 --   measured change: clean + margin, raised by the purge strength above 100 % (never lowered by it)
 --   never clean in the test: the larger of the scaled model and the band top + margin
---   no measurement: model x scale factor (only ever raised)
+--   no measurement: model x scale factor (only ever raised), or model x its colour class's
+--     ratio when the purge ladder showed that whole class clean at less (M.class_ratios)
+-- fit (optional): {classify = function(from_hex, to_hex) -> class key or nil, floor = mm3}.
 -- Returns nil when nothing was measured on this printer and nozzle.
-function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, diameter)
+
+-- Lowering a colour class: one ladder step of margin on top of the worst reading, and at
+-- least this many changes of the class measured clean.
+M.CLASS_STEP = 0.2
+M.CLASS_MIN = 2
+
+-- Ratio (<= 1) the unmeasured changes of each colour class may be purged at. A class is
+-- lowered only when nothing measured on this printer needed more than the model (k == 1),
+-- none of its changes stayed tinted, and at least CLASS_MIN of them printed clean: then to
+-- the worst clean / model ratio in the class plus CLASS_STEP, never above 1.
+function M.class_ratios(entries, classify, k)
+    if not classify or k > 1 then return {} end
+    local worst, count, tinted = {}, {}, {}
+    for _, e in ipairs(entries) do
+        local key = classify(e.from and e.from.colour, e.to and e.to.colour)
+        local m = tonumber(e.model)
+        if key then
+            if not e.clean then
+                tinted[key] = true
+            elseif m and m > 0 then
+                local r = need_of(e) / m
+                worst[key] = math.max(worst[key] or 0, r)
+                count[key] = (count[key] or 0) + 1
+            end
+        end
+    end
+    local out = {}
+    for key, r in pairs(worst) do
+        if not tinted[key] and count[key] >= M.CLASS_MIN and r + M.CLASS_STEP < 1 then
+            out[key] = r + M.CLASS_STEP
+        end
+    end
+    return out
+end
+
+function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, diameter, fit)
     local entries = M.for_printer(printer, purging, nozzle, diameter)
     if #entries == 0 then return nil end
     local k = M.scale(entries)
     local sf = math.max(1, (strength or 100) / 100)
-    local flat, info = {}, {k = k, entries = #entries, measured = {}, above = {}}
+    local classify = fit and fit.classify
+    local floor = fit and tonumber(fit.floor) or 0
+    local ratios = M.class_ratios(entries, classify, k)
+    local flat, info = {}, {k = k, entries = #entries, measured = {}, above = {}, classes = ratios, lowered = {}}
     for from = 1, n do
         for to = 1, n do
             local i = (from - 1) * n + to
@@ -2639,7 +2679,14 @@ function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, d
                     v = math.max(v * k, need_of(hit) * sf)
                     info.above[#info.above + 1] = {from, to}
                 else
-                    v = v * k
+                    local key = classify and slots[from] and slots[to] and classify(slots[from].colour, slots[to].colour)
+                    local r = key and ratios[key]
+                    if r and v > floor then
+                        v = math.max(v * r, floor)
+                        info.lowered[#info.lowered + 1] = {from, to}
+                    else
+                        v = v * k
+                    end
                 end
                 v = math.ceil(v - 1e-6)
             end
@@ -2822,6 +2869,11 @@ end
 -- being used on the other.
 M.NOZZLE_LABEL = {standard = "standard nozzle", hf = "High Flow nozzle"}
 
+-- Prusa's default extruder colours for MMU3 printer profiles (PrusaResearch 2.5.18.ini,
+-- extruder_colour of 9 printer profiles; 12 more use the first two). Slots still showing
+-- them were most likely never set to the loaded filament.
+M.PLACEHOLDER_COLOURS = {"#FF8000", "#DB5182", "#3EC0FF", "#FF4F4F", "#FBEB7D"}
+
 -- Returns kind, why.
 function M.nozzle_kind(config)
     local hf = slot_list(config, "nozzle_high_flow")[1]
@@ -2846,6 +2898,18 @@ local function slot_inputs(slots)
     return colours, infos
 end
 
+-- Colour class of a change, for lowering unmeasured changes after a purge ladder
+-- (src/measured.lua class_ratios): into a light colour (L* above 70) or not, from a
+-- strong colour (dark, L* below 50, or saturated, C* above 50) or a weak one. The two
+-- signals the colour model's purge rises with. nil when a colour is unknown.
+function M.colour_class(from, to)
+    deps()
+    local Lf, Cf = model.lab(from)
+    local Lt = model.lab(to)
+    if not Lf or not Lt then return nil end
+    return ((Lf < 50 or Cf > 50) and "strong" or "weak") .. " into " .. (Lt > 70 and "light" or "dark")
+end
+
 -- The colour model's purge for every pair, calibrated by purge test measurements
 -- when there are any for this printer and nozzle (src/measured.lua).
 -- Returns flat, n, info (info is nil when only the model was used).
@@ -2856,7 +2920,8 @@ local function purge_matrix(config, slots, active, popts)
     local purging = try(function() return config:value("multimaterial_purging") end)
     local cal, info = measured.calibrate(slots, flat, n, popts.strength,
         type(printer) == "string" and printer or nil, tonumber(purging), popts.nozzle_kind,
-        tonumber(slot_list(config, "nozzle_diameter")[1]))
+        tonumber(slot_list(config, "nozzle_diameter")[1]),
+        {classify = M.colour_class, floor = math.max(popts.floor or model.FLOOR, model.FLOOR)})
     local out = cal or flat
     -- Calibration never takes a soluble change below its floor.
     for f = 1, n do
@@ -2884,9 +2949,17 @@ function M.matrix(config, opts)
 end
 
 local function calibration_line(info)
-    return string.format("purge calibrated by %d purge test measurement%s: %d change%s measured, %d never clean in the test, the rest x %.2f",
+    local s = string.format("purge calibrated by %d purge test measurement%s: %d change%s measured, %d never clean in the test, the rest x %.2f",
         info.entries, info.entries == 1 and "" or "s", #info.measured, #info.measured == 1 and "" or "s",
         #info.above, info.k)
+    local cls = {}
+    for key, r in pairs(info.classes or {}) do cls[#cls + 1] = string.format("%s x %.2f", key, r) end
+    table.sort(cls)
+    if #info.lowered > 0 and #cls > 0 then
+        s = s .. string.format("; %d unmeasured change%s lowered with %s, measured clean (%s)", #info.lowered,
+            #info.lowered == 1 and "" or "s", (#cls == 1 and "its class" or "their classes"), table.concat(cls, ", "))
+    end
+    return s
 end
 M.calibration_line = calibration_line
 
@@ -3081,6 +3154,20 @@ function M.build(config, opts, what)
                         "slot %d is %s: Prusa ships no MMU profile for it on the Core One; expect load/unload failures", i, s.type)
                 end
             end
+        end
+        -- Slot colours left at the printer profile's defaults: the purge is worked out
+        -- from the slot colours, so it would be for colours that may not be loaded.
+        local placeholder = {}
+        for i, s in ipairs(slots) do
+            local d = M.PLACEHOLDER_COLOURS[i]
+            if is_active(i) and d and s.colour:upper() == d then placeholder[#placeholder + 1] = i end
+        end
+        if #placeholder >= 2 then
+            local cols = {}
+            for _, i in ipairs(placeholder) do cols[#cols + 1] = M.PLACEHOLDER_COLOURS[i] end
+            warnings[#warnings + 1] = string.format("slots %s still have PrusaSlicer's default colours (%s): the purge "
+                .. "is worked out from the slot colours, so set each slot's colour to the filament actually loaded",
+                table.concat(placeholder, ", "), table.concat(cols, ", "))
         end
         if families.pla and families.petg then
             warnings[#warnings + 1] = "PLA and PETG-type filaments loaded: if the print uses both, they bond poorly to each other "

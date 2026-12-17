@@ -110,6 +110,67 @@ check("never clean: that change gets at least band top + margin", C(3, 4) == mat
 check("never clean does not raise the other changes",
       all(C(a, b) == M(a, b) for a in range(1, 6) for b in range(1, 6) if (a, b) != (3, 4)))
 
+# --- purge ladder: a colour class measured clean at less lowers its unmeasured changes ---
+def lab_lc(hexstr):
+    """CIE L*, C* (D65) of an sRGB hex, worked out here independently of the Lua code."""
+    h = hexstr.lstrip("#")
+    lin = [(c / 12.92) if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))]
+    x = (0.4124 * lin[0] + 0.3576 * lin[1] + 0.1805 * lin[2]) / 0.95047
+    y = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+    z = (0.0193 * lin[0] + 0.1192 * lin[1] + 0.9505 * lin[2]) / 1.08883
+    f = lambda v: v ** (1 / 3) if v > 216 / 24389 else (24389 / 27 * v + 16) / 116  # noqa: E731
+    L, a_, b_ = 116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))
+    return L, math.hypot(a_, b_)
+
+
+def cls(a, b):
+    Lf, Cf = lab_lc(SLOT[a]["colour"])
+    Lt, _ = lab_lc(SLOT[b]["colour"])
+    return ("strong" if Lf < 50 or Cf > 50 else "weak") + " into " + ("light" if Lt > 70 else "dark")
+
+
+PAIRS = [(a, b) for a in range(1, 6) for b in range(1, 6) if a != b]
+SIL = [p for p in PAIRS if cls(*p) == "strong into light"]
+check("test colours: black and the reds into white and sky blue are 'strong into light'",
+      sorted(SIL) == [(2, 1), (2, 3), (4, 1), (4, 3), (5, 1), (5, 3)], str(SIL))
+# ladder readings (no margin: the ladder purges exactly as a print does): black -> white
+# sharp at 50 % of the model, red -> white at 55 % -> the class may go to 55 % + 20 % = 75 %
+l21 = entry(2, 1, clean=round(0.50 * M(2, 1), 1), margin=0, model=M(2, 1))
+l41 = entry(4, 1, clean=round(0.55 * M(4, 1), 1), margin=0, model=M(4, 1))
+r = max(l21["clean"] / M(2, 1), l41["clean"] / M(4, 1)) + 0.2
+g = goal_with([l21, l41])
+cal, _ = g.matrix(CONFIG, {})
+check("class clean at <= 55 %: its unmeasured changes go to worst ratio + one 20 % step",
+      all(C(a, b) == math.ceil(max(M(a, b) * r, 95) - 1e-6) for a, b in SIL if (a, b) not in ((2, 1), (4, 1))),
+      f"r {r:.3f}; 2>3 {M(2, 3):.0f} -> {C(2, 3):.0f}")
+check("class lowering: measured changes keep their own reading", C(2, 1) == math.ceil(l21["clean"]) and C(4, 1) == math.ceil(l41["clean"]))
+check("class lowering: other classes keep the model", all(C(a, b) == M(a, b) for a, b in PAIRS if a and cls(a, b) != "strong into light"))
+check("class lowering is reported", g.last_calibration and "4 unmeasured changes lowered" in g.last_calibration
+      and "strong into light x 0.75" in g.last_calibration, g.last_calibration)
+g = goal_with([l21])
+check("one clean change is not enough to lower its class", all(g.matrix(CONFIG, {})[0][(a - 1) * n + (b - 1)] == M(a, b)
+      for a, b in SIL if (a, b) != (2, 1)))
+t51 = entry(5, 1, above=round(0.9 * M(5, 1), 1), margin=0, model=M(5, 1))
+g = goal_with([l21, l41, t51])
+cal, _ = g.matrix(CONFIG, {})
+check("a change of the class that stayed tinted: no lowering in that class",
+      all(C(a, b) == M(a, b) for a, b in SIL if (a, b) not in ((2, 1), (4, 1), (5, 1))))
+short = entry(1, 2, clean=M(1, 2) * 1.3, margin=0, model=M(1, 2))
+g = goal_with([l21, l41, short])
+cal, _ = g.matrix(CONFIG, {})
+k_short = 1.3
+check("any change short of the model: no class lowered, all unmeasured raised as before",
+      all(C(a, b) == math.ceil(M(a, b) * k_short - 1e-6) for a, b in PAIRS if (a, b) not in ((2, 1), (4, 1), (1, 2))))
+near = [entry(2, 1, clean=round(0.85 * M(2, 1), 1), margin=0, model=M(2, 1)), entry(4, 1, clean=round(0.82 * M(4, 1), 1), margin=0, model=M(4, 1))]
+cal, _ = goal_with(near).matrix(CONFIG, {})
+check("clean at 85 %: + one step is 105 %, so nothing is lowered", all(C(a, b) == M(a, b) for a, b in SIL if (a, b) not in ((2, 1), (4, 1))))
+SID = [p for p in PAIRS if cls(*p) == "strong into dark"]
+d = [entry(2, 4, clean=round(0.35 * M(2, 4), 1), margin=0, model=M(2, 4)), entry(2, 5, clean=round(0.35 * M(2, 5), 1), margin=0, model=M(2, 5))]
+cal, _ = goal_with(d).matrix(CONFIG, {})
+check("class lowering never goes below the measured floor of 95",
+      all(C(a, b) >= 95 for a, b in SID) and any(C(a, b) == 95 for a, b in SID if (a, b) not in ((2, 4), (2, 5))),
+      str({p: C(*p) for p in SID}))
+
 # --- matching the filament --------------------------------------------------------------
 lower = entry(2, 1, clean=231.8, model=M(2, 1))
 lower["from"]["colour"] = "000000"

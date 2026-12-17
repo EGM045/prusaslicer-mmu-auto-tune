@@ -23,7 +23,7 @@ It's a print goal for PrusaSlicer 3.0 and the Prusa MMU3: one click to turn it o
 
 ## Use
 
-1. In PrusaSlicer, set each MMU slot's colour to the filament that's actually loaded. This is what the purge is based on.
+1. In PrusaSlicer, set each MMU slot's colour to the filament that's actually loaded. This is what the purge is based on. The goal warns when slots still show PrusaSlicer's default colours (orange, pink, sky blue, coral, yellow).
 2. In **Print Goals**, click **MMU Auto-Tune**.
 3. Slice.
 
@@ -61,7 +61,7 @@ Open `project-matrix.3mf` and slice as usual. On the test prints this saved 49 m
 
 Run it again after changing a slot's colour or the purge strength. If the matrix falls short for a slot, the goal raises that slot's purge itself. It never lowers a matrix that is too high.
 
-With `--slice` it also checks the sliced G-code: every colour change must get at least its pair's purge, counting the tower lines printed right after the change and before any wall. It lists the slots that are loaded but never used (with the matrix they cost nothing) and stops with an error if any change is short. The same check runs on its own:
+With `--slice` it also checks the sliced G-code: every colour change must get at least its pair's purge, counting the tower lines printed right after the change and before any wall. It lists the slots that are loaded but never used (with the matrix they cost nothing) and stops with an error if any change is short. It also says whether putting the filaments in other slots would purge less: PrusaSlicer prints each layer's colours in slot order, starting with the one still loaded, so the slot a filament sits in decides which colour changes happen. Swapping filaments in the MMU and the slots in the project to match prints the same part. `tools/slot_order.py print.gcode project.3mf` does this check on its own. The same check runs on its own:
 
 ```bash
 python3 -I tools/purge_check.py project-matrix.3mf              # slice and check every change
@@ -70,9 +70,9 @@ python3 -I tools/purge_check.py --compare before.gcode after.gcode   # no change
 
 ## Tower size
 
-Most of the tower is not purge. On the 4-colour Benchy below, the purge lines are 1.1 g of the tower's 22.7 g; the rest is ramming, walls, and sparse layers that keep every layer as deep as the deepest layer above it. **Tower 1** shrinks that part only: the tower is 50 mm wide (Prusa's profiles use 60), purge lines are packed at 100 % spacing (the slicer's minimum; profiles use 110 %), and the sparse layers bridge up to 15 mm between supports (profiles use 10). The purge for every change, the tip shaping and the full-height tower stay exactly the same. A profile setting that is already more compact is left as it is.
+Most of the tower is not purge. On the 4-colour Benchy below, the purge lines are 1.1 g of the tower's 16.8 g; the rest is walls, the old filament's ramming, and sparse layers that keep every layer as deep as the deepest layer above it. **Tower 1** shrinks that part only: the tower is 50 mm wide (Prusa's profiles use 60), purge lines are packed at 100 % spacing (the slicer's minimum; profiles use 110 %), and the sparse layers bridge up to 15 mm between supports (profiles use 10). The purge for every change, the tip shaping and the full-height tower stay exactly the same. A profile setting that is already more compact is left as it is.
 
-Measured on PrusaSlicer 3.0 beta1 with the purge matrix: 1.9 g less on a 4-colour Benchy with 6 changes (28.3 → 26.5 g, 2 minutes faster), 2.2 g on a Benchy with 400 changes and 3.8 g on a bin with 698. A lighter tower is easier to knock over, so watch the first layers of a tall print. `tools/tower_parts.py print.gcode` shows where a tower's filament goes (purge, ramming, sparse layers, walls).
+Measured on PrusaSlicer 3.0 beta1 with the purge matrix: 1.9 g less on a 4-colour Benchy with 6 changes (28.3 → 26.5 g, 2 minutes faster), 2.2 g on a Benchy with 400 changes and 3.8 g on a bin with 698. A lighter tower is easier to knock over, so watch the first layers of a tall print. `tools/tower_parts.py print.gcode` shows where a tower's filament goes (purge, ramming, sparse layers, walls), counting only filament laid down.
 
 ## Measure your printer: purge ladder
 
@@ -81,7 +81,10 @@ The colour model is an estimate from the slot colours. `tools/purge_ladder.py` m
 ```bash
 python3 -I tools/purge_ladder.py project.3mf --slots 1234   # every change among slots 1-4
 python3 -I tools/purge_ladder.py project.3mf --slots 1234 --tips 2   # with tip setting 2 instead of 0
+python3 -I tools/purge_ladder.py project.3mf --slots 12345 --above 130 --levels 100,80,60   # only changes with purge to save
 ```
+
+`--above 130` leaves out the changes whose purge is already near the floor (95 mm³, measured; into black, or white into a colour) and tests only the ones that could save filament. When those can't be printed one after another on their own, the ladder adds the cheapest linking changes. They are purged at the full colour model in every print, shown as "filler, not read" on the sheet, and never recorded.
 
 It takes the printer, filaments and slot colours from `project.3mf`. Each print is a small square tube beside the normal wipe tower, one band per colour change. Every change is purged on the tower exactly as in a normal print, with PrusaSlicer's own tool change and your settings. The three prints differ only in how much they purge: 100 %, 75 % and 50 % of the colour model (`--levels` to change). For 12 changes each print takes about 35–38 minutes and 11–15 g. The base of each tube has 1, 2 or 3 raised marks: its print number.
 
@@ -104,7 +107,8 @@ The results go to `local/measurements.json`, kept for your printer, nozzle (stan
 - **A change that printed sharp** gets the smallest purge from which it was sharp at every bigger purge too. Nothing is added: the ladder purged exactly as a normal print does. Purge strength above 100 % raises it; below 100 % never lowers it.
 - **Sharp at the smallest purge tested** means it may need even less: `calibrate.py` gives the command for a ladder with smaller purges.
 - **Tint even at the biggest purge** means the colour model is short for that change. It is raised by one more step for now, and `calibrate.py` gives the command for a follow-up ladder with bigger purges.
-- **Every change you didn't measure** is raised by how far the colour model fell short on your worst change that printed sharp, and is never lowered.
+- **Every change you didn't measure** is raised by how far the colour model fell short on your worst change that printed sharp.
+- **Lowered only by its colour class.** Changes are grouped by the two things the purge rises with: from a strong colour (dark, or saturated) or a weak one, into a light colour or a dark one. A change you didn't measure is lowered only when at least 2 changes of its group printed sharp, none of its group stayed tinted, and no change anywhere needed more than the colour model. It then gets the worst sharp purge of its group as a share of the model, plus one 20 % step, and never less than 95 mm³. Example: black → white sharp at 50 % and red → white sharp at 55 % lets blue → white go to 75 %.
 
 ### Fade test (optional)
 
@@ -171,6 +175,7 @@ python3 -I tools/inspect.py project.3mf    # report: what the goal changes on a 
 python3 -I tools/matrix.py project.3mf     # write the per-pair purge matrix (needs lupa)
 python3 -I tools/purge_check.py project.3mf  # every change gets its pair's purge (needs lupa)
 python3 -I tools/tower_parts.py print.gcode  # tower filament: purge, ramming, sparse, walls
+python3 -I tools/slot_order.py print.gcode project.3mf   # which filament in which slot purges least
 python -I tests/check_purge_tools.py         # offline purge check tests
 python -I tests/check_matrix.py            # offline goal checks (needs lupa)
 python -I tests/check_model.py             # offline colour model checks (needs lupa)

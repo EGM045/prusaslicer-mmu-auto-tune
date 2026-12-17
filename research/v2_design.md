@@ -87,6 +87,8 @@ Painted Benchy, 1.1.4 goal on vs off (`out/ref/tools/tower_parts.py`, beta1):
 | Walls, brim, cone | 10.3 g | 13.2 g | +2.9 g |
 | Ramming, unload, load | 3.0 g | 3.0 g | 0 |
 
+**Correction (3.0 Phase 2):** the split above came from a script that also counted filament moved in and out without being printed (cooling moves, stamping, the load, deretracts), so its parts add up to more than the slicer's tower. The slicer's totals quoted in this document are unaffected. Recounted with only filament laid down (`tools/tower_parts.py`), the 2.0 painted Benchy's tower is purge 1.1 g, ramming 0.4 g, sparse 4.7 g, walls 10.5 g (16.8 g; the slicer's 15.85 g is that × 0.95 used-filament compensation), and the ratio below still holds: purge 1.11 → 0.61 g took sparse + walls 15.20 → 12.61 g, 5.2 g per g.
+
 On a print with few changes, each gram of purge costs about 5 g of tower. Per-pair purges shrink the purge per layer, so they shrink the footprint too. That is why the matrix saves 4.8 g there, not 1 g.
 
 **Tower settings a goal can set** (`ConfigDefsFDM.cpp`): `wipe_tower_width` 4879, `wipe_tower_cone_angle` 4905, `wipe_tower_brim_width` 4892 (single value); `wipe_tower_extra_spacing` 4920, `wipe_tower_extra_flow` 4935, `wipe_tower_bridging` 5013 (per slot).

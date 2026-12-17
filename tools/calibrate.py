@@ -140,7 +140,9 @@ def parse_marks(items):
 
 def ladder_entries(test, sharp, tint):
     """One measurement per change from the sharp/tint marks of a purge ladder."""
-    bands = {str(p.get("key", p["level"])).lower(): {tuple(b["pair"]): b for b in p["bands"]} for p in test["prints"]}
+    # Filler bands (purge_ladder.py --above) only link the tested changes: never read.
+    bands = {str(p.get("key", p["level"])).lower(): {tuple(b["pair"]): b for b in p["bands"] if not b.get("filler")}
+             for p in test["prints"]}
     fixed = {k for k, p in zip(bands, test["prints"]) if p.get("level") is None}
     sharp = {(str(lv).lower(), pair) for lv, pair in sharp}
     tint = {(str(lv).lower(), pair) for lv, pair in tint}

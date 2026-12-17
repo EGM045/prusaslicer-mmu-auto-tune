@@ -107,6 +107,74 @@ check("need ignores Unused slots (a wrongly skipped slot is still checked)", nee
 check("need per pair: black -> near-white needs more than near-white -> black",
       all_needs[(2, 1)] > all_needs[(1, 2)], str({k: v for k, v in all_needs.items() if k in ((1, 2), (2, 1))}))
 
+
+# --- tools/slot_order.py: PrusaSlicer's per-layer order, and the cheapest slot assignment ----
+import slot_order as so  # noqa: E402
+
+
+def gcode_layers(seqs, first):
+    """G-code whose layers print the slots in exactly the given order (1-based)."""
+    out, cur = [f"T{first - 1}"], first
+    for i, seq in enumerate(seqs):
+        out += [";LAYER_CHANGE", f";Z:{0.2 * (i + 1):.1f}"]
+        for s in seq:
+            if s != cur:
+                out += ["; CP TOOLCHANGE START", f"T{s - 1}", "; CP TOOLCHANGE WIPE", "G1 X5 E1", "; CP TOOLCHANGE END"]
+                cur = s
+            out += [";TYPE:Perimeter", "G1 X1 Y1 E1"]
+    return "\n".join(out)
+
+
+sets = [[1, 2, 3]] * 6
+order = []   # PrusaSlicer's optimized order, worked out by hand: sorted, the loaded slot first
+last = None
+for s in sets:
+    seq = sorted(s)
+    if last in seq:
+        seq.remove(last)
+        seq.insert(0, last)
+    order.append(seq)
+    last = seq[-1]
+check("slot order: hand-worked order is 123, 312, 213, 312, 213, 312",
+      order == [[1, 2, 3], [3, 1, 2], [2, 1, 3], [3, 1, 2], [2, 1, 3], [3, 1, 2]], str(order))
+text = gcode_layers(order, 1)
+check("slot order: simulation reproduces the G-code's changes", so.simulate(so.layer_sets(text)) == [(c["from"], c["to"]) for c in pc.changes(text)])
+# slot 1 black, 2 white, 3 red: into white is expensive, into black cheap
+cost = {(1, 2): 315, (3, 2): 360, (1, 3): 316, (2, 1): 95, (3, 1): 114, (2, 3): 115}
+res = so.best(text, cost)
+now = sum(cost[c] for c in so.simulate(so.layer_sets(text)))
+brute = min(sum(cost[({v: k for k, v in zip((1, 2, 3), p)}[a], {v: k for k, v in zip((1, 2, 3), p)}[b])]
+                for a, b in so.simulate([[dict(zip((1, 2, 3), p))[x] for x in s] for s in order]))
+            for p in __import__("itertools").permutations((1, 2, 3)))
+check("slot order: current purge and the best of all 6 assignments", res["now_mm3"] == now and res["best_mm3"] == brute,
+      f"now {res['now_mm3']} best {res['best_mm3']} brute {brute}")
+check("slot order: a saving is reported with the slots to swap",
+      brute < now and "would cut the purge by" in so.describe(res) and "slot" in so.describe(res), so.describe(res))
+check("slot order: already best says so",
+      "already in the slots" in so.describe(dict(res, best_mm3=res["now_mm3"], moves={})))
+odd = gcode_layers([[1, 3, 2]], 1)
+check("slot order: a G-code that is not the plain slot order is not judged", so.best(odd, cost) is None
+      and "not checked" in so.describe(None))
+
+# --- tools/tower_parts.py: only filament laid down counts ------------------------------------
+import tower_parts as tp  # noqa: E402
+block = "\n".join([
+    ";TYPE:Wipe tower", "; CP TOOLCHANGE START", "; CP TOOLCHANGE UNLOAD",
+    "G1 X10 E2", "G1 X20 E3",          # ramming lines: 5 mm laid down
+    "G1 E-15", "G1 E-28",              # retract into the cooling tube
+    "G1 X5 E20", "G1 X20 E-20",        # cooling move: in and out, nothing printed
+    "G1 X5 E50", "G1 X20 E5", "G1 E-55",   # stamping
+    "T1", "; CP TOOLCHANGE LOAD", "G1 E6.4", "G1 X5 E22.4", "G1 X20 E3.2",  # load: not printed
+    "; CP TOOLCHANGE WIPE", "G1 X5 E8", "G1 Y2 E0.5",   # purge lines: 8.5 mm
+    "; CP TOOLCHANGE END",
+    "G1 E-0.7", "G1 X30 Y30", "G1 E0.7", "G1 X40 E1",   # tower wall after a travel: 1 mm, not the deretract
+    "; CP EMPTY GRID START", "G1 X1 Y1 E2", "; CP EMPTY GRID END"])
+got = tp.parts(block)
+mm = lambda e: e * tp.FILAMENT_AREA * tp.PLA_G_PER_MM3  # noqa: E731
+want = {"ramming": mm(5), "purge lines": mm(8.5), "walls, brim, cone": mm(1), "sparse layers": mm(2)}
+check("tower parts: ramming, purge, wall and sparse lines only; cooling, stamping, load and deretracts left out",
+      set(got) == set(want) and all(abs(got[k] - want[k]) < 1e-9 for k in want), str({k: round(v / mm(1), 3) for k, v in got.items()}))
+
 print()
 print("all passed" if not failures else f"{len(failures)} FAILED: {failures}")
 sys.exit(1 if failures else 0)

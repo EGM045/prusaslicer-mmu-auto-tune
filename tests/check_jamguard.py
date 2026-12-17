@@ -234,6 +234,24 @@ warn_mix = g.build(mixed, {"tip_step": 0})[2]
 check("PLA+PETG warning says 'loaded' and points to Unused slots",
       any("PLA and PETG-type filaments loaded" in w and "Unused slots" in w for w in warn_mix), str(warn_mix)[:200])
 
+# --- Slot colours left at PrusaSlicer's MMU3 defaults: warn, change nothing ------------------
+DEFAULTS = ["#FF8000", "#DB5182", "#3EC0FF", "#FF4F4F", "#FBEB7D"]
+ph = dict(mixed, extruder_colour=list(DEFAULTS))
+o_ph, _, w_ph = g.build(ph, {"tip_step": 0})
+check("default slot colours: warning names the slots and says to set them",
+      any(w.startswith("slots 1, 2, 3, 4, 5 still have PrusaSlicer's default colours") and "actually loaded" in w for w in w_ph),
+      str([w for w in w_ph if "default" in w])[:200])
+ph_lower = dict(mixed, extruder_colour=[c.lower() for c in DEFAULTS])
+check("default colours found in lower case too", any("default colours" in w for w in g.build(ph_lower, {"tip_step": 0})[2]))
+ph_skip = dict(ph)
+check("only active slots count (Unused slots 345 -> slots 1, 2)",
+      any(w.startswith("slots 1, 2 still have") for w in g.build(ph_skip, {"tip_step": 0, "skip": 345})[2]))
+one = dict(mixed, extruder_colour=["#FF8000", "#000000", "#FFFFFF", "#0000FF", "#FF0000"])
+check("one slot that happens to be #FF8000 is not a warning",
+      not any("default colours" in w for w in g.build(one, {"tip_step": 0})[2]))
+real = dict(mixed, extruder_colour=["#000000", "#FFFFFF", "#0000FF", "#FF0000", "#FFFF00"])
+check("real colours: no default-colour warning", not any("default colours" in w for w in g.build(real, {"tip_step": 0})[2]))
+
 check("tip pushes recorded: stock 2 cooling moves with one stamp back to where ramming left the tip",
       recs and recs[0]["pushes"] == [20.0, 50.0, 5.0, 20.0] and recs[0]["deepest"] == 0.0,
       f"{recs[0]['pushes']} deepest {recs[0]['deepest']}" if recs else "")

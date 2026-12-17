@@ -16,6 +16,7 @@ change needs. tools/calibrate.py records it.
     python3 -I tools/purge_ladder.py TEMPLATE.3mf --slots 1234
     python3 -I tools/purge_ladder.py TEMPLATE.3mf --slots 1234 --levels 100,75,50
     python3 -I tools/purge_ladder.py TEMPLATE.3mf --pairs 12,21 --levels 150,125   # follow-up on changes that tinted
+    python3 -I tools/purge_ladder.py TEMPLATE.3mf --slots 12345 --above 130 --levels 100,80,60   # only changes with purge to save
     python3 -I tools/purge_ladder.py TEMPLATE.3mf --slots 1234 --fixed 65      # one print, 65 mm3 on every change
                                                                                # (Prusa's own Core One PLA purge)
 
@@ -55,6 +56,45 @@ MAX_LEVELS = len(MARK_LAYERS)
 TIP_KEYS = ("filament_cooling_moves", "filament_stamping_distance", "filament_ramming_initial_delay")
 ROUNDING = 8.0        # mm3: PrusaSlicer purges in whole wipe-tower lines, so a change purges its
                       # matrix value give or take a few mm3, in this test and in every normal print
+
+
+def fillers(pairs, model, n):
+    """Changes to add so the tested ones chain (each colour left as often as entered, give or
+    take one at the ends): the cheapest by colour model, never one that is tested."""
+    tested = set(pairs)
+    diff = {}
+    for a, b in pairs:
+        diff[a] = diff.get(a, 0) + 1
+        diff[b] = diff.get(b, 0) - 1
+    need_out = sorted(v for v, d in diff.items() if d < 0 for _ in range(-d))   # entered more than left
+    need_in = sorted(v for v, d in diff.items() if d > 0 for _ in range(d))     # left more than entered
+    cost = lambda a, b: model[(a - 1) * n + b - 1]  # noqa: E731
+
+    def link(a, b):
+        if (a, b) not in tested:
+            return [(a, b)], cost(a, b)
+        best = min(((m, cost(a, m) + cost(m, b)) for m in range(1, n + 1)
+                    if m not in (a, b) and (a, m) not in tested and (m, b) not in tested), key=lambda x: x[1], default=None)
+        return ([(a, best[0]), (best[0], b)], best[1]) if best else (None, float("inf"))
+
+    best = None
+    for i in range(len(need_out)):
+        for j in range(len(need_in)):
+            outs = need_out[:i] + need_out[i + 1:]   # the chain may end on one of these ...
+            ins = need_in[:j] + need_in[j + 1:]      # ... and start on one of these
+            added, total = [], 0.0
+            for a in outs:
+                options = [(link(a, b), b) for b in set(ins)]
+                (edges, c), b = min(options, key=lambda x: x[0][1])
+                if edges is None:
+                    break
+                added += edges
+                total += c
+                ins.remove(b)
+            else:
+                if best is None or total < best[1]:
+                    best = (added, total)
+    return best[0] if best else []
 
 
 def target(model, purge):
@@ -224,6 +264,9 @@ def sheet(path, prints, chain, colours, types, data_path, stamp, tips=None):
         for p in prints:
             v = p["bands"][k]["purge"]
             name = f"r{p['key']}_{a}{b}"
+            if p["bands"][k].get("filler"):
+                cells.append(f"<td><div class='v'>{v:.0f} mm&sup3;</div><div class='muted'>filler, not read</div></td>")
+                continue
             cells.append(f"<td><div class='v'>{v:.0f} mm&sup3;</div><div class='pick' data-level='{p['key']}' data-pair='{a}{b}'>"
                          f"<label><input type='radio' name='{name}' value='sharp'> sharp</label>"
                          f"<label><input type='radio' name='{name}' value='tint'> tint</label></div></td>")
@@ -313,6 +356,9 @@ def main():
     ap.add_argument("--slots", help="test every change among these slots, e.g. 1234")
     ap.add_argument("--pairs", help="test these changes, e.g. 12,32,42 (from slot, to slot)")
     ap.add_argument("--levels", default="100,75,50", help="purge per print, %% of the colour model (default 100,75,50)")
+    ap.add_argument("--above", type=float, metavar="MM3",
+                    help="test only the changes whose colour-model purge is above this (e.g. 130: the changes "
+                         "near the measured floor of 95 have nothing to save)")
     ap.add_argument("--fixed", type=int, metavar="MM3",
                     help="instead: one print with this purge on every change (65 = Prusa's own Core One PLA purge)")
     ap.add_argument("--name", help="file name start (default purge_ladder, purge_ladder_tips<N> with --tips N, "
@@ -347,7 +393,6 @@ def main():
         specs = [{"key": str(lv), "label": f"{lv} %", "level": lv, "fixed": None} for lv in levels]
     prefix = args.name or (f"purge_fixed{args.fixed}" if args.fixed is not None
                            else f"purge_ladder_tips{args.tips}" if args.tips else "purge_ladder")
-    chain = pt.euler_order(pairs)
 
     slicer = mx.find_slicer(args.slicer)
     if not slicer or not Path(slicer).exists():
@@ -362,6 +407,22 @@ def main():
     nozzle, nozzle_why = goal.nozzle(flat, params)
     print(f"nozzle: {nozzle} ({nozzle_why})")
     model, n = goal.matrix(flat, dict(params, strength=100))
+    for a, b in pairs:
+        if max(a, b) > n:
+            sys.exit(f"slot {max(a, b)} is not in this project ({n} slots)")
+    if args.above is not None:
+        kept = [(a, b) for a, b in pairs if model[(a - 1) * n + b - 1] > args.above]
+        print(f"--above {args.above:g}: testing {len(kept)} of {len(pairs)} changes "
+              f"({', '.join(f'{a}{b}' for a, b in pairs if (a, b) not in kept) or 'none'} left out)")
+        pairs = kept
+        if not pairs:
+            sys.exit("no change is above that purge")
+    fill = fillers(pairs, model, n) if args.above is not None else []
+    if fill:
+        print(f"filler changes to chain them, purged at the full colour model in every print and not read: "
+              f"{', '.join(f'{a}{b}' for a, b in fill)}")
+    tested_set = set(pairs)
+    chain = pt.euler_order(pairs + fill)
     colours, types = flat.get("extruder_colour") or [], flat.get("filament_type") or []
     for a, b in chain:
         if max(a, b) > n:
@@ -395,10 +456,13 @@ def main():
             for b in range(1, n + 1):
                 v = 0.0 if a == b else (float(spec["fixed"]) if spec["fixed"] is not None
                                         else math.ceil(model[(a - 1) * n + b - 1] * level / 100 - 1e-9))
+                if a != b and fill and (a, b) not in tested_set:
+                    v = math.ceil(model[(a - 1) * n + b - 1] - 1e-9)   # filler: full model, never read
                 if a != b and b - 1 < len(minimum) and minimum[b - 1]:
                     v = max(v, math.ceil(minimum[b - 1]))   # the slicer never purges less than this
                 matrix.append(v)
-        bands = [{"pair": [a, b], "model": model[(a - 1) * n + b - 1], "purge": matrix[(a - 1) * n + b - 1]} for a, b in chain]
+        bands = [dict({"pair": [a, b], "model": model[(a - 1) * n + b - 1], "purge": matrix[(a - 1) * n + b - 1]},
+                      **({"filler": True} if (a, b) not in tested_set else {})) for a, b in chain]
         out = out_dir / (f"{prefix}.3mf" if len(specs) == 1 and spec["fixed"] is not None else f"{prefix}-{spec['key']}.3mf")
         name = f"{prefix.replace('_', ' ')} {spec['label']} (print {number})"
         first, step, heights, prev = None, 38.0, None, None

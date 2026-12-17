@@ -318,7 +318,7 @@ def report_html(path, project_path, out_path, summaries, stats):
 <tr><th></th><th>Print time</th><th>Filament</th><th>Purge</th><th>Changes</th><th>Slots used</th></tr>
 <tr><th>Before</th><td>{esc(b['time'])}</td><td>{esc(b['grams'])} g</td><td>{b['purge_mm3'] / 1000:.1f} cm³</td><td>{b['changes']}</td><td>{', '.join(map(str, b['slots']))}</td></tr>
 <tr><th>After</th><td>{esc(a['time'])}</td><td>{esc(a['grams'])} g</td><td>{a['purge_mm3'] / 1000:.1f} cm³</td><td>{a['changes']}</td><td>{', '.join(map(str, a['slots']))}</td></tr>
-</table><p>{esc(dg)}</p></section>""")
+</table><p>{esc(dg)}</p><p>{esc(stats.get('slot_order_text', ''))}</p></section>""")
     page = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Purge Matrix</title><style>
 :root{{--bg:#fff;--fg:#1d1d1f;--mute:#666;--line:#ddd;--hi:#c7d7f5;--warn:#9a5b00}}
@@ -373,6 +373,11 @@ def main():
             stats = {"before": before, "after": slice_stats(slicer, dst, work, "after")}
             import purge_check  # imports this module, so not at the top
             stats["check"] = purge_check.check_project(dst, gcode=work / "after.gcode", measured=measured)
+            import slot_order
+            with zipfile.ZipFile(dst) as z:
+                _, _, _, pair_purge = purge_check.settings(json.loads(z.read(PROJECT_JSON)))
+            stats["slot_order"] = slot_order.best((work / "after.gcode").read_text(errors="replace"), pair_purge)
+            stats["slot_order_text"] = slot_order.describe(stats["slot_order"])
 
     for s in summaries:
         n, m = s["n"], s["matrix"]
@@ -395,6 +400,7 @@ def main():
         short = sum(k for _, k, _, _ in chk["short"])
         print(f"check: {chk['changes']} changes, {short} below their pair's need"
               + ("" if not short else " - DO NOT PRINT, see tools/purge_check.py"))
+        print(stats["slot_order_text"])
     report = Path(a.report).expanduser()
     report_html(report, src, dst, summaries, stats)
     print("wrote", dst)

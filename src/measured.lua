@@ -81,14 +81,54 @@ end
 -- Calibrated purge matrix from the model's matrix (flattened, row = old slot).
 --   measured change: clean + margin, raised by the purge strength above 100 % (never lowered by it)
 --   never clean in the test: the larger of the scaled model and the band top + margin
---   no measurement: model x scale factor (only ever raised)
+--   no measurement: model x scale factor (only ever raised), or model x its colour class's
+--     ratio when the purge ladder showed that whole class clean at less (M.class_ratios)
+-- fit (optional): {classify = function(from_hex, to_hex) -> class key or nil, floor = mm3}.
 -- Returns nil when nothing was measured on this printer and nozzle.
-function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, diameter)
+
+-- Lowering a colour class: one ladder step of margin on top of the worst reading, and at
+-- least this many changes of the class measured clean.
+M.CLASS_STEP = 0.2
+M.CLASS_MIN = 2
+
+-- Ratio (<= 1) the unmeasured changes of each colour class may be purged at. A class is
+-- lowered only when nothing measured on this printer needed more than the model (k == 1),
+-- none of its changes stayed tinted, and at least CLASS_MIN of them printed clean: then to
+-- the worst clean / model ratio in the class plus CLASS_STEP, never above 1.
+function M.class_ratios(entries, classify, k)
+    if not classify or k > 1 then return {} end
+    local worst, count, tinted = {}, {}, {}
+    for _, e in ipairs(entries) do
+        local key = classify(e.from and e.from.colour, e.to and e.to.colour)
+        local m = tonumber(e.model)
+        if key then
+            if not e.clean then
+                tinted[key] = true
+            elseif m and m > 0 then
+                local r = need_of(e) / m
+                worst[key] = math.max(worst[key] or 0, r)
+                count[key] = (count[key] or 0) + 1
+            end
+        end
+    end
+    local out = {}
+    for key, r in pairs(worst) do
+        if not tinted[key] and count[key] >= M.CLASS_MIN and r + M.CLASS_STEP < 1 then
+            out[key] = r + M.CLASS_STEP
+        end
+    end
+    return out
+end
+
+function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, diameter, fit)
     local entries = M.for_printer(printer, purging, nozzle, diameter)
     if #entries == 0 then return nil end
     local k = M.scale(entries)
     local sf = math.max(1, (strength or 100) / 100)
-    local flat, info = {}, {k = k, entries = #entries, measured = {}, above = {}}
+    local classify = fit and fit.classify
+    local floor = fit and tonumber(fit.floor) or 0
+    local ratios = M.class_ratios(entries, classify, k)
+    local flat, info = {}, {k = k, entries = #entries, measured = {}, above = {}, classes = ratios, lowered = {}}
     for from = 1, n do
         for to = 1, n do
             local i = (from - 1) * n + to
@@ -107,7 +147,14 @@ function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, d
                     v = math.max(v * k, need_of(hit) * sf)
                     info.above[#info.above + 1] = {from, to}
                 else
-                    v = v * k
+                    local key = classify and slots[from] and slots[to] and classify(slots[from].colour, slots[to].colour)
+                    local r = key and ratios[key]
+                    if r and v > floor then
+                        v = math.max(v * r, floor)
+                        info.lowered[#info.lowered + 1] = {from, to}
+                    else
+                        v = v * k
+                    end
                 end
                 v = math.ceil(v - 1e-6)
             end

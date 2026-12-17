@@ -129,6 +129,20 @@ check("fixed print: tint gives at least 65 + a quarter of the model and a ladder
 check("fixed print: describe shows its key", "65mm3:tint" in calibrate.describe(e), calibrate.describe(e))
 check("fixed print: another key is refused", refused(calibrate.ladder_entries, FIXED, {("100", (1, 2))}, set()))
 
+# --- --above: filler changes link the tested ones, at the full model, never read ---------
+FM = [0, 95, 99, 99, 95, 0, 120, 115, 292, 115, 0, 320, 316, 114, 292, 0]   # 4 slots, row = from
+tested = [(1, 2), (1, 3), (1, 4), (3, 2), (3, 4), (4, 2), (4, 3)]
+fill = pl.fillers(tested, FM, 4)
+check("fillers: the cheapest untested changes that let the tested ones chain", fill == [(2, 1), (2, 1)], str(fill))
+check("fillers: the tested changes plus fillers chain", sorted(pt.euler_order(tested + fill)) == sorted(tested + fill))
+check("fillers: none needed when the changes already chain", pl.fillers([(1, 2), (2, 1)], FM, 4) == [])
+FT = dict(TEST, prints=[{"number": 1, "level": 100, "key": "100", "bands": [
+    {"pair": [1, 2], "model": 300, "purge": 300}, {"pair": [2, 1], "model": 95, "purge": 95, "filler": True}]}])
+with contextlib.redirect_stdout(io.StringIO()):
+    fe, _ = calibrate.ladder_entries(FT, calibrate.parse_marks(["100=12"]), set())
+check("calibrate: filler bands need no mark and record nothing", len(fe) == 1 and fe[0]["model"] == 300)
+check("calibrate: a mark on a filler band is refused", refused(calibrate.ladder_entries, FT, {("100", (2, 1))}, set()))
+
 # --- ladder readings drive the matrix exactly --------------------------------------------
 cfg = dict(run_modes.CONFIG, printer_model="COREONEMMU3", wiping_volumes_use_custom_matrix=False)
 SL = {i + 1: {"colour": cfg["extruder_colour"][i], "type": "PLA", "vendor": cfg["filament_vendor"][i]} for i in range(5)}
@@ -140,9 +154,46 @@ f.write_text(json.dumps({"version": 1, "entries": list(r.values())}))
 cal, _ = Goal(f).matrix(cfg, {})
 check("matrix uses the ladder purge as is (no margin)", cal[0 * n + 1] == P((1, 2), 75) and cal[1 * n + 0] == P((2, 1), 50),
       f"1>2 {cal[1]:.0f}, 2>1 {cal[n]:.0f}")
-check("changes the ladder didn't test keep the model",
-      all(cal[(a - 1) * n + b - 1] == model[(a - 1) * n + b - 1] for a in range(1, 6) for b in range(1, 6)
-          if a != b and (a, b) not in MODEL))
+
+
+def lab_lc(hexstr):
+    """CIE L*, C* (D65) of an sRGB hex, worked out here independently of the Lua code."""
+    h = hexstr.lstrip("#")
+    lin = [(c / 12.92) if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))]
+    x = (0.4124 * lin[0] + 0.3576 * lin[1] + 0.1805 * lin[2]) / 0.95047
+    y = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+    z = (0.0193 * lin[0] + 0.1192 * lin[1] + 0.9505 * lin[2]) / 1.08883
+    f = lambda v: v ** (1 / 3) if v > 216 / 24389 else (24389 / 27 * v + 16) / 116  # noqa: E731
+    return 116 * f(y) - 16, math.hypot(500 * (f(x) - f(y)), 200 * (f(y) - f(z)))
+
+
+def cls(a, b):
+    Lf, Cf = lab_lc(SL[a]["colour"])
+    return ("strong" if Lf < 50 or Cf > 50 else "weak") + " into " + ("light" if lab_lc(SL[b]["colour"])[0] > 70 else "dark")
+
+
+# Untested changes keep the model, except in a colour class the ladder showed clean at less
+# (at least 2 changes sharp, none tinted, none above the model): there they go to the worst
+# sharp / model ratio of the class + 0.2, never below the floor of 95.
+worst, count = {}, {}
+for (a, b), e in r.items():
+    k = cls(a, b)
+    worst[k] = max(worst.get(k, 0), e["clean"] / e["model"])
+    count[k] = count.get(k, 0) + 1
+ratio = {k: w + 0.2 for k, w in worst.items() if count[k] >= 2 and w + 0.2 < 1}
+
+
+def expect(a, b):
+    m = model[(a - 1) * n + b - 1]
+    rr = ratio.get(cls(a, b))
+    return math.ceil(max(m * rr, 95) - 1e-6) if rr and m > 95 else m
+
+
+untested = [(a, b) for a in range(1, 6) for b in range(1, 6) if a != b and (a, b) not in MODEL]
+check("changes the ladder didn't test: the model, or their class's measured ratio + one step",
+      all(cal[(a - 1) * n + b - 1] == expect(a, b) for a, b in untested),
+      str({p: (cal[(p[0] - 1) * n + p[1] - 1], expect(*p)) for p in untested}))
+check("this ladder lowered at least one untested change (sharp at 50 %)", any(expect(*p) < model[(p[0] - 1) * n + p[1] - 1] for p in untested))
 
 print("\nall passed" if not failures else f"\n{len(failures)} FAILED")
 sys.exit(1 if failures else 0)
