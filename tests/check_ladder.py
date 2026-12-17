@@ -9,6 +9,8 @@ import io
 import json
 import math
 import sys
+import re
+import os
 import tempfile
 from pathlib import Path
 
@@ -156,6 +158,36 @@ check("calibrate: sharp keeps the planned purge when less was printed (never cla
 gl = ["; CP TOOLCHANGE WIPE", "G1 X50 E4.5", "G1 Y1 E0.1", "G1 X10 E8.3", "; CP TOOLCHANGE END", "G1 X90 E30"]
 check("ladder: one tower purge line is the longest purge line, not other moves",
       abs(pl.purge_line(gl) - 8.3 * 3.14159265 * 0.875 ** 2) < 0.01, f"{pl.purge_line(gl):.2f}")
+
+# --- defaults from the project open in PrusaSlicer ------------------------------------------
+check("default slots: every slot of the most common type", pl.default_slots(["PLA", "PLA", "PLA", "PLA", "ASA"]) == [1, 2, 3, 4])
+check("default slots: a tie goes to the type of the lower slot", pl.default_slots(["PETG", "PLA", "PLA", "PETG"]) == [1, 4])
+lua_list = set(re.findall(r'"(#[0-9A-F]{6})"', re.search(r"M\.PLACEHOLDER_COLOURS = \{([^}]*)\}",
+                                                       (pl.ROOT / "src/tune.lua").read_text()).group(1)))
+check("ladder refuses the same default colours the goal warns about",
+      pl.placeholder_colours() == lua_list and len(lua_list) == 5, str(pl.placeholder_colours()))
+with tempfile.TemporaryDirectory() as home:
+    old = os.environ.get("HOME")
+    os.environ["HOME"] = home
+    try:
+        check("current project: none when PrusaSlicer 3 has no autosave", pl.current_project() is None)
+        base = Path(home) / "Library/Application Support/PrusaSlicer3-dev"
+        (base / "backup_projects").mkdir(parents=True)
+        (base / "presets").mkdir()
+        older, newer = base / "backup_projects/a.3mf", base / "backup_projects/b.3mf"
+        older.write_bytes(b"x")
+        newer.write_bytes(b"y")
+        os.utime(older, (1, 1))
+        (base / "presets/preset-last-selection.json").write_text(
+            json.dumps({"hw_config": {"config_name": "Prusa CORE One & One+ MMU3 0.6 HF"}}))
+        cur = pl.current_project()
+        check("current project: the newest autosave and the printer selected",
+              cur == (newer, "Prusa CORE One & One+ MMU3 0.6 HF"), str(cur))
+    finally:
+        if old is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = old
 
 # --- ladder readings drive the matrix exactly --------------------------------------------
 cfg = dict(run_modes.CONFIG, printer_model="COREONEMMU3", wiping_volumes_use_custom_matrix=False)

@@ -32,7 +32,7 @@ It's a print goal for PrusaSlicer 3.0 and the Prusa MMU3: one click to turn it o
 | Purge strength (%) | 100 | Colours bleed: 125. Clean prints, want less waste: 80. |
 | Unused slots | 0 | Slots loaded in your MMU that this print doesn't use. Their colour would otherwise raise the purge. Type every unused slot as one number: `5` for slot 5, `45` for slots 4 and 5, `345` for slots 3, 4 and 5. |
 | Tips | 0 | How filament tips are shaped before unloading. 0 is the community baseline; 1–3 are for tips that come out wrong. See [Tips](#tips). |
-| Tower | 0 | 0 keeps your profile's wipe tower. 1 makes it smaller: 50 mm wide, purge lines at 100 % spacing, sparse layers bridging up to 15 mm. Less filament and time, but a lighter, less stable tower. See [Tower size](#tower-size). |
+| Tower | 0 | 0 sizes the tower for your nozzle: your profile's tower, with the sparse layers bridging 25 × the nozzle as Prusa's own profiles do (0.4: 10 mm, unchanged; 0.6: 15 mm; 0.8: 20 mm). 1 makes it smaller: 50 mm wide, purge lines at 100 % spacing, sparse layers bridging up to 15 mm. Less filament and time, but a lighter, less stable tower. See [Tower size](#tower-size). |
 
 ## What it changes
 
@@ -70,7 +70,9 @@ python3 -I tools/purge_check.py --compare before.gcode after.gcode   # no change
 
 ## Tower size
 
-Most of the tower is not purge. On the 4-colour Benchy below, the purge lines are 1.1 g of the tower's 16.8 g; the rest is walls, the old filament's ramming, and sparse layers that keep every layer as deep as the deepest layer above it. **Tower 1** shrinks that part only: the tower is 50 mm wide (Prusa's profiles use 60), purge lines are packed at 100 % spacing (the slicer's minimum; profiles use 110 %), and the sparse layers bridge up to 15 mm between supports (profiles use 10). The purge for every change, the tip shaping and the full-height tower stay exactly the same. A profile setting that is already more compact is left as it is.
+Most of the tower is not purge. On the 4-colour Benchy below, the purge lines are 1.1 g of the tower's 16.8 g; the rest is walls, the old filament's ramming, and sparse layers that keep every layer as deep as the deepest layer above it. **Tower 0** (the default) sizes the sparse layers for your nozzle. Prusa's profiles bridge about 25 × the nozzle between supports (6 mm on a 0.25 nozzle, 10 mm on a 0.4), but use 10 mm for every bigger nozzle too. A 0.6 or 0.8 lays wider, thicker lines that span further, so the goal bridges 15 or 20 mm there. A 0.4 keeps its tower. On the 4-colour Benchy with a 0.6 High Flow nozzle that is 1.2 g less (tower 15.85 → 14.65 g, a minute faster). Bridges are only ever lengthened to that, never shortened.
+
+**Tower 1** shrinks the tower further: the tower is 50 mm wide (Prusa's profiles use 60), purge lines are packed at 100 % spacing (the slicer's minimum; profiles use 110 %), and the sparse layers bridge up to 15 mm between supports, or the nozzle's length if longer (profiles use 10). The purge for every change, the tip shaping and the full-height tower stay exactly the same. A profile setting that is already more compact is left as it is.
 
 Measured on PrusaSlicer 3.0 beta1 with the purge matrix: 1.9 g less on a 4-colour Benchy with 6 changes (28.3 → 26.5 g, 2 minutes faster), 2.2 g on a Benchy with 400 changes and 3.8 g on a bin with 698. A lighter tower is easier to knock over, so watch the first layers of a tall print. `tools/tower_parts.py print.gcode` shows where a tower's filament goes (purge, ramming, sparse layers, walls), counting only filament laid down.
 
@@ -79,21 +81,23 @@ Measured on PrusaSlicer 3.0 beta1 with the purge matrix: 1.9 g less on a 4-colou
 The colour model is an estimate from the slot colours. `tools/purge_ladder.py` makes three short prints that find the smallest purge each change really needs on your printer:
 
 ```bash
-python3 -I tools/purge_ladder.py project.3mf --slots 1234   # every change among slots 1-4
-python3 -I tools/purge_ladder.py project.3mf --slots 1234 --tips 2   # with tip setting 2 instead of 0
-python3 -I tools/purge_ladder.py project.3mf --slots 12345 --above 130 --levels 100,80,60   # only changes with purge to save
+python3 -I tools/purge_ladder.py              # the project open in PrusaSlicer, as it is set up now
+python3 -I tools/purge_ladder.py project.3mf  # a saved project instead
+python3 -I tools/purge_ladder.py --slots 1234 --tips 2   # choose the slots, or test tip setting 2
 ```
 
-`--above 130` leaves out the changes whose purge is already near the floor (95 mm³, measured; into black, or white into a colour) and tests only the ones that could save filament. When those can't be printed one after another on their own, the ladder adds the cheapest linking changes. They are purged at the full colour model in every print, shown as "filler, not read" on the sheet, and never recorded.
+With no project it reads the one open in PrusaSlicer (its autosave) and the printer you have selected, so the prints are made for your nozzle (standard or High Flow, and its size) and your filaments. It stops if the slots still have PrusaSlicer's default colours: set each slot's colour to the filament loaded first. The files are named for the nozzle, such as `out/purge_ladder_hf06-100.3mf`, so ladders for different nozzles don't overwrite each other.
 
-It takes the printer, filaments and slot colours from `project.3mf`. Each print is a small square tube beside the normal wipe tower, one band per colour change. Every change is purged on the tower exactly as in a normal print, with PrusaSlicer's own tool change and your settings. The three prints differ only in how much they purge: 100 %, 75 % and 50 % of the colour model (`--levels` to change). For 12 changes each print takes about 35–38 minutes and 11–15 g. The base of each tube has 1, 2 or 3 raised marks: its print number.
+By default it tests every slot of the most common filament type (a PLA and a PETG slot don't bond well) and only the changes whose purge is above 130 mm³. The rest are already near the floor (95 mm³, measured; into black, or white into a colour); `--above 0` tests them all. When those can't be printed one after another on their own, the ladder adds the cheapest linking changes. They are purged at the full colour model in every print, shown as "filler, not read" on the sheet, and never recorded.
+
+It takes the printer, filaments and slot colours from `project.3mf`. Each print is a small square tube beside the normal wipe tower, one band per colour change. Every change is purged on the tower exactly as in a normal print, with PrusaSlicer's own tool change and your settings. The three prints differ only in how much they purge: 100 %, 80 % and 60 % of the colour model (`--levels` to change). On 4 PLA slots each print takes about 35 minutes and 9–12 g with a 0.4 nozzle, or 44 minutes and 12–15 g with a 0.6 High Flow. PrusaSlicer purges in whole tower lines (about 20 mm³ with a 0.6 nozzle), so a change can purge a little more or less than planned. The readings record what was really purged whenever that was more. The base of each tube has 1, 2 or 3 raised marks: its print number.
 
 **Reading it is pass or fail.** Look at the bottom of each band, just above the seam. **Sharp**: the band is its own colour right from the seam. **Tint**: any of the old colour in the first layers, however faint. Every band runs on well past its purge, so its top is the clean colour to compare with.
 
-The reading sheet, `out/purge_ladder.html`, lists every band of every print. Click sharp or tint for each, and it writes the command that records them:
+The reading sheet, such as `out/purge_ladder_hf06.html`, lists every band of every print. Click sharp or tint for each, and it writes the command that records them:
 
 ```bash
-python3 -I tools/calibrate.py out/purge_ladder.json --sharp 100=12,21,... --tint 50=12,...
+python3 -I tools/calibrate.py out/purge_ladder_hf06.json --sharp 100=12,13,... --tint 60=12,...
 ```
 
 To check one fixed purge on every change instead, such as Prusa's own 65 mm³ for Core One PLA, make a single print with `--fixed 65`. It writes `out/purge_fixed65.3mf` and its own reading sheet, `out/purge_fixed65.html`, and its marks are read the same way: `--sharp 65mm3=12,21 --tint 65mm3=13`.
@@ -179,12 +183,12 @@ python3 -I tools/slot_order.py print.gcode project.3mf   # which filament in whi
 python -I tests/check_purge_tools.py         # offline purge check tests
 python -I tests/check_matrix.py            # offline goal checks (needs lupa)
 python -I tests/check_model.py             # offline colour model checks (needs lupa)
-python3 -I tools/purge_ladder.py project.3mf --slots 1234   # purge ladder prints (needs lupa)
+python3 -I tools/purge_ladder.py           # purge ladder prints for the project open in PrusaSlicer (needs lupa)
 python -I tests/check_ladder.py             # offline purge ladder checks (needs lupa)
 python -I tools/purge_test.py project.3mf --slots 1234   # fade test print (needs lupa)
 python3 -I tools/check_gcode.py print.gcode  # jam guard: tip forming at every colour change
 python -I tests/check_jamguard.py           # offline jam guard checks (needs lupa)
-python3 -I tools/calibrate.py out/purge_ladder.json --sharp 100=12 --tint 50=12   # record readings
+python3 -I tools/calibrate.py out/purge_ladder_hf06.json --sharp 100=12 --tint 60=12   # record readings
 python -I tests/check_measured.py           # offline calibration checks (needs lupa)
 ```
 

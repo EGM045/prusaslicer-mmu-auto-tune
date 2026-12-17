@@ -35,7 +35,9 @@ import datetime
 import html
 import json
 import math
+import os
 import re
+import shutil
 import sys
 import tempfile
 import zipfile
@@ -57,6 +59,38 @@ MAX_LEVELS = len(MARK_LAYERS)
 TIP_KEYS = ("filament_cooling_moves", "filament_stamping_distance", "filament_ramming_initial_delay")
 ROUNDING = 8.0        # mm3: PrusaSlicer purges in whole wipe-tower lines, so a change purges its
                       # matrix value give or take a few mm3, in this test and in every normal print
+
+
+ABOVE = 130.0   # mm3: below this a change is near the measured floor (95) and has little to save
+
+
+def current_project():
+    """The project open in PrusaSlicer 3.0 (its newest autosave) and the printer profile selected."""
+    homes = [Path.home() / "Library/Application Support", Path.home() / ".config",
+             Path(os.environ.get("APPDATA", str(Path.home() / "AppData/Roaming")))]
+    saves = [f for h in homes for d in h.glob("PrusaSlicer3*") for f in (d / "backup_projects").glob("*.3mf")]
+    if not saves:
+        return None
+    save = max(saves, key=lambda f: f.stat().st_mtime)
+    profile = None
+    try:
+        sel = json.loads((save.parent.parent / "presets/preset-last-selection.json").read_text())
+        profile = sel.get("hw_config", {}).get("config_name")
+    except (OSError, ValueError, AttributeError):
+        pass
+    return save, profile
+
+
+def default_slots(types):
+    """Every slot of the most common filament type (a ladder mixing PLA and PETG tests bonding, not purge)."""
+    common = max(types, key=lambda x: (types.count(x), -types.index(x)))
+    return [i + 1 for i, x in enumerate(types) if x == common]
+
+
+def placeholder_colours():
+    """PrusaSlicer's default MMU3 slot colours, as src/tune.lua lists them."""
+    m = re.search(r"M\.PLACEHOLDER_COLOURS = \{([^}]*)\}", (ROOT / "src/tune.lua").read_text())
+    return {c.upper() for c in re.findall(r'"(#[0-9A-Fa-f]{6})"', m.group(1))}
 
 
 def purge_line(lines):
@@ -370,17 +404,21 @@ update();
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("template", help="PrusaSlicer 3.0 project to take the printer, filaments and slot colours from")
-    ap.add_argument("--slots", help="test every change among these slots, e.g. 1234")
+    ap.add_argument("template", nargs="?",
+                    help="PrusaSlicer 3.0 project to take the printer, filaments and slot colours from "
+                         "(default: the project open in PrusaSlicer, from its autosave)")
+    ap.add_argument("--slots", help="test every change among these slots, e.g. 1234 (default: every slot "
+                                    "of the most common filament type)")
     ap.add_argument("--pairs", help="test these changes, e.g. 12,32,42 (from slot, to slot)")
-    ap.add_argument("--levels", default="100,75,50", help="purge per print, %% of the colour model (default 100,75,50)")
+    ap.add_argument("--levels", default="100,80,60", help="purge per print, %% of the colour model (default 100,80,60)")
     ap.add_argument("--above", type=float, metavar="MM3",
-                    help="test only the changes whose colour-model purge is above this (e.g. 130: the changes "
-                         "near the measured floor of 95 have nothing to save)")
+                    help=f"test only the changes whose colour-model purge is above this (default {ABOVE:g} unless "
+                         "--pairs or --fixed is given: the changes near the measured floor of 95 have little to "
+                         "save; 0 tests them all)")
     ap.add_argument("--fixed", type=int, metavar="MM3",
                     help="instead: one print with this purge on every change (65 = Prusa's own Core One PLA purge)")
-    ap.add_argument("--name", help="file name start (default purge_ladder, purge_ladder_tips<N> with --tips N, "
-                                   "or purge_fixed<MM3> with --fixed)")
+    ap.add_argument("--name", help="file name start (default purge_ladder_<nozzle>, e.g. purge_ladder_hf06, "
+                                   "with _tips<N> for --tips N; purge_fixed<MM3> with --fixed)")
     ap.add_argument("--tips", type=int, choices=range(4), default=0,
                     help="MMU Auto-Tune tip setting for the slots tested: 0 community (default), 1 Prusa, "
                          "2 community + 5 s cool-down, 3 community with stamping 45")
@@ -388,15 +426,6 @@ def main():
     ap.add_argument("--slicer", help="PrusaSlicer 3.0 executable")
     args = ap.parse_args()
 
-    if args.pairs:
-        pairs = [(int(p.strip()[0]), int(p.strip()[1])) for p in args.pairs.split(",") if len(p.strip()) == 2]
-    elif args.slots:
-        s = [int(c) for c in args.slots]
-        pairs = [(a, b) for a in s for b in s if a != b]
-    else:
-        sys.exit("give --slots or --pairs")
-    if not pairs or any(a == b for a, b in pairs):
-        sys.exit("no valid changes to test")
     try:
         levels = [int(x) for x in args.levels.split(",") if x.strip()]
     except ValueError:
@@ -409,13 +438,21 @@ def main():
         specs = [{"key": f"{args.fixed}mm3", "label": f"{args.fixed} mm³ every change", "level": None, "fixed": args.fixed}]
     else:
         specs = [{"key": str(lv), "label": f"{lv} %", "level": lv, "fixed": None} for lv in levels]
-    prefix = args.name or (f"purge_fixed{args.fixed}" if args.fixed is not None
-                           else f"purge_ladder_tips{args.tips}" if args.tips else "purge_ladder")
 
     slicer = mx.find_slicer(args.slicer)
     if not slicer or not Path(slicer).exists():
         sys.exit("PrusaSlicer 3.0 not found: pass --slicer PATH or set $PRUSASLICER")
-    template = Path(args.template)
+    if args.template:
+        template = Path(args.template)
+    else:
+        found = current_project()
+        if not found:
+            sys.exit("no PrusaSlicer 3.0 autosave found: open your project in PrusaSlicer, or give the project file")
+        src, profile = found
+        template = Path(tempfile.mkdtemp(prefix="ladder_")) / "current_project.3mf"
+        shutil.copy2(src, template)   # a copy, so an autosave during the run can't change it
+        print(f"project open in PrusaSlicer: {src.name}, saved {datetime.datetime.fromtimestamp(src.stat().st_mtime):%Y-%m-%d %H:%M}"
+              + (f" (printer selected: {profile})" if profile else ""))
     with zipfile.ZipFile(template) as zi:
         proj = json.loads(zi.read(pt.PROJECT_JSON))
     container = proj["config_containers"][0]
@@ -423,19 +460,43 @@ def main():
     _, params = mx.goal_params(container["configuration"])
     goal = mx.Goal()
     nozzle, nozzle_why = goal.nozzle(flat, params)
-    print(f"nozzle: {nozzle} ({nozzle_why})")
+    dia = float((flat.get("nozzle_diameter") or [0.4])[0])
+    print(f"nozzle: {nozzle} {dia:g} mm ({nozzle_why})")
     model, n = goal.matrix(flat, dict(params, strength=100))
+    colours = [str(c).upper() for c in (flat.get("extruder_colour") or [])]
+    types = [str(x) for x in (flat.get("filament_type") or [])]
+    if args.pairs:
+        pairs = [(int(p.strip()[0]), int(p.strip()[1])) for p in args.pairs.split(",") if len(p.strip()) == 2]
+    else:
+        if args.slots:
+            s = [int(c) for c in args.slots]
+        else:
+            s = default_slots(types[:n])
+            print(f"slots: {''.join(map(str, s))} (every {types[s[0] - 1]} slot; --slots to choose)")
+        pairs = [(a, b) for a in s for b in s if a != b]
+    if not pairs or any(a == b for a, b in pairs):
+        sys.exit("no valid changes to test")
+    tested = sorted({x for pr in pairs for x in pr})
+    defaults = [x for x in tested if x - 1 < len(colours) and colours[x - 1] in placeholder_colours()]
+    if len(defaults) >= 2:
+        sys.exit(f"slots {', '.join(map(str, defaults))} still have PrusaSlicer's default colours: the ladder tests the "
+                 "colours you set, so set each slot's colour to the filament loaded in PrusaSlicer, then run this again")
+    prefix = args.name or (f"purge_fixed{args.fixed}" if args.fixed is not None else
+                           f"purge_ladder_{'hf' if nozzle == 'hf' else 'std'}{round(dia * 10):02d}"
+                           + (f"_tips{args.tips}" if args.tips else ""))
     for a, b in pairs:
         if max(a, b) > n:
             sys.exit(f"slot {max(a, b)} is not in this project ({n} slots)")
-    if args.above is not None:
+    if args.above is None:
+        args.above = 0.0 if args.pairs or args.fixed is not None else ABOVE
+    if args.above:
         kept = [(a, b) for a, b in pairs if model[(a - 1) * n + b - 1] > args.above]
         print(f"--above {args.above:g}: testing {len(kept)} of {len(pairs)} changes "
               f"({', '.join(f'{a}{b}' for a, b in pairs if (a, b) not in kept) or 'none'} left out)")
         pairs = kept
         if not pairs:
             sys.exit("no change is above that purge")
-    fill = fillers(pairs, model, n) if args.above is not None else []
+    fill = fillers(pairs, model, n) if args.above else []
     if fill:
         print(f"filler changes to chain them, purged at the full colour model in every print and not read: "
               f"{', '.join(f'{a}{b}' for a, b in fill)}")

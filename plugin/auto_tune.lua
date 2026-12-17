@@ -2736,6 +2736,12 @@ M.index_traits = index_traits
 -- purges, -1.9 g on a 6-change Benchy, -2.2 g on a 400-change Benchy, -3.8 g on
 -- a 698-change bin (research/v2_design.md section 3).
 M.COMPACT_TOWER = {width = 50, spacing = 100, bridging = 15}
+-- Tower 0 (auto, the default): sparse bridges sized to the nozzle as Prusa's own
+-- profiles size them, 25 x the nozzle diameter (Core One and MK4: 10 mm at 0.4;
+-- 0.25 nozzle profiles: 6 mm). A wider nozzle lays wider, thicker lines that span
+-- further, so a 0.6 gets 15 mm and a 0.8 gets 20 mm; a 0.4 keeps 10 mm. Bridges are
+-- only lengthened toward that value, never shortened.
+M.BRIDGE_PER_NOZZLE = 25
 -- Tip settings (goal setting "Tips", per material; see README and
 -- research/material_tips.md). Prusa's PrusaSlicer 3.0 Core One MMU3 profiles:
 -- every PLA (silk, matte, PLA+, high speed, carbon) 2 cooling moves at
@@ -3194,11 +3200,33 @@ function M.build(config, opts, what)
         -- the print. A full tower costs material but avoids collisions and layer
         -- shifts. Global print key, so a plain value (a per-slot table is dropped).
         out.wipe_tower_no_sparse_layers = false
-        -- Tower 1 (opt-in, default 0 = the profile's tower): a smaller tower body.
+        -- Tower 0 (auto): the profile's tower with sparse bridges sized to the nozzle
+        -- (M.BRIDGE_PER_NOZZLE). Tower 1 (opt-in): a smaller tower body as well.
         -- Each setting only moves toward the compact value, never away from it:
-        -- width 50 mm, purge lines at 100 % spacing, 15 mm sparse bridges. The
-        -- purge itself is unchanged; the risk is a less stable tower (see README).
-        if math.floor(clampi(opts.tower, 0, 1, 0)) == 1 then
+        -- width 50 mm, purge lines at 100 % spacing, 15 mm sparse bridges (or the
+        -- nozzle's, if longer). The purge itself is unchanged; the risk is a less
+        -- stable tower (see README).
+        local tower_mode = math.floor(clampi(opts.tower, 0, 1, 0))
+        local dia = tonumber(slot_list(config, "nozzle_diameter")[1])
+        local nozzle_bridge = dia and math.floor(dia * M.BRIDGE_PER_NOZZLE * 10 + 0.5) / 10 or nil
+        local function lengthen_bridges(target, changed)
+            local bridging = try(function() return config:value("wipe_tower_bridging") end)
+            local br = tonumber(type(bridging) == "table" and bridging[1] or bridging)
+            if br and target and br < target then
+                local v = {}
+                for i = 1, #slots do v[i] = target end
+                out.wipe_tower_bridging = v
+                changed[#changed + 1] = string.format("sparse bridges %g -> %g mm", br, target)
+            end
+        end
+        if tower_mode == 0 then
+            local changed = {}
+            lengthen_bridges(nozzle_bridge, changed)
+            report[#report + 1] = (dia and string.format("tower 0 (auto, %g mm nozzle): ", dia) or "tower 0 (auto, nozzle size unknown): ")
+                .. (#changed > 0 and (changed[1] .. ", 25 x the nozzle as Prusa sizes them (0.25: 6 mm, 0.4: 10 mm)")
+                    or "the profile's tower, already sized for this nozzle")
+        end
+        if tower_mode == 1 then
             local changed = {}
             local width = tonumber(try(function() return config:value("wipe_tower_width") end))
             if width and width > M.COMPACT_TOWER.width then
@@ -3218,14 +3246,7 @@ function M.build(config, opts, what)
                 changed[#changed + 1] = string.format("purge line spacing %s-> %g %% (the slicer's minimum)",
                     sp_n and string.format("%g ", sp_n) or "", M.COMPACT_TOWER.spacing)
             end
-            local bridging = try(function() return config:value("wipe_tower_bridging") end)
-            local br = tonumber(type(bridging) == "table" and bridging[1] or bridging)
-            if br and br < M.COMPACT_TOWER.bridging then
-                local v = {}
-                for i = 1, #slots do v[i] = M.COMPACT_TOWER.bridging end
-                out.wipe_tower_bridging = v
-                changed[#changed + 1] = string.format("sparse bridges %g -> %g mm", br, M.COMPACT_TOWER.bridging)
-            end
+            lengthen_bridges(math.max(M.COMPACT_TOWER.bridging, nozzle_bridge or 0), changed)
             report[#report + 1] = "tower 1 (compact): " .. (#changed > 0 and table.concat(changed, ", ") or "already compact, nothing changed")
         end
         -- Walls are left to the print profile.
@@ -3312,7 +3333,7 @@ info = {
         {name = "strength", label = "Purge strength (%) - raise if colours bleed", type = "int", default = 100},
         {name = "skip", label = "Unused slots (e.g. 34 = ignore slots 3 and 4)", type = "int", default = 0},
         {name = "tip_step", label = "Tips: 0 community, 1 Prusa, 2 +5 s cool-down, 3 stamping 45 (see README)", type = "int", default = 0},
-        {name = "tower", label = "Tower: 0 profile, 1 compact (smaller, less stable; see README)", type = "int", default = 0}
+        {name = "tower", label = "Tower: 0 auto for your nozzle, 1 compact (smaller, less stable; see README)", type = "int", default = 0}
     }
 }
 

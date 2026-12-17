@@ -10,7 +10,7 @@ info = {
         {name = "strength", label = "Purge strength (%) - raise if colours bleed", type = "int", default = 100},
         {name = "skip", label = "Unused slots (e.g. 34 = ignore slots 3 and 4)", type = "int", default = 0},
         {name = "tip_step", label = "Tips: 0 community, 1 Prusa, 2 +5 s cool-down, 3 stamping 45 (see README)", type = "int", default = 0},
-        {name = "tower", label = "Tower: 0 profile, 1 compact (smaller, less stable; see README)", type = "int", default = 0}
+        {name = "tower", label = "Tower: 0 auto for your nozzle, 1 compact (smaller, less stable; see README)", type = "int", default = 0}
     }
 }
 

@@ -284,3 +284,17 @@ The painted Benchy now warns that slots 1-5 still have the default colours. The 
 - Bridging past 15 mm is beyond every Prusa profile (5-10 mm), and narrower towers are less stable, so neither is a default.
 - Tower 1 (opt-in since 2.0) is the measured, low-risk cut: -1.85 g on this print.
 - Nothing structural can go without `wipe_tower_no_sparse_layers` (rejected) or fewer layers.
+
+### Everything per profile (owner, 12-17)
+
+**Tower 0 is now automatic:**
+- The sparse bridges are sized to the nozzle as Prusa sizes them: 25 × diameter (Core One / MK4 10 mm at 0.4, the 0.25 nozzle profiles 6 mm).
+- Prusa's bigger-nozzle profiles inherit 10 mm, so the goal lengthens bridges to 15 mm on a 0.6 and 20 mm on a 0.8, and never shortens them.
+- A 0.4 is unchanged: the goal output for the bin project has no tower keys, and its slice is identical to 2.0.
+- On the HF 0.6 painted Benchy the goal writes 15 mm: tower 15.85 → 14.65 g, total 28.32 → 27.13 g, 1h14m59s → 1h13m35s. That slice has 0 changes short and the jam guard passes, 0 FAIL.
+- Tower 1 bridges take the longer of 15 mm and the nozzle's.
+
+**The ladder needs no template:**
+- With no project, `purge_ladder.py` copies PrusaSlicer 3's newest autosave (`backup_projects/*.3mf`) and names the printer from `presets/preset-last-selection.json`.
+- Defaults: every slot of the most common filament type, --above 130, --levels 100,80,60. Files are named for the nozzle (`purge_ladder_hf06-*`).
+- It refuses to run when 2 or more tested slots still have PrusaSlicer's default colours. The owner's open project (0.6 HF, PLA slots 1-4, ASA slot 5) has them in slots 1-4, so the earlier HF files made from `hf06-ladder-template.3mf` assume black, white, blue and red.

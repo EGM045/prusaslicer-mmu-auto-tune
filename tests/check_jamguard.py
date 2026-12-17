@@ -203,11 +203,27 @@ for key in ("wipe_into_infill", "wipe_into_objects"):
     check(f"{key} on with a covering matrix: tower minimum still the full purge",
           o_cov.get("filament_minimal_purge_on_wipe_tower", {}) == mp_plain, str(o_cov.get("filament_minimal_purge_on_wipe_tower")))
 
-# --- Tower setting: 0 = profile tower (default), 1 = compact; only ever shrinks --------------
+# --- Tower setting: 0 = auto for the nozzle (default), 1 = compact; only ever shrinks -------
 TOWER_KEYS = ("wipe_tower_width", "wipe_tower_extra_spacing", "wipe_tower_bridging")
 prusa_tower = dict(mixed, wipe_tower_width=60.0, wipe_tower_extra_spacing=["110%"] * 5, wipe_tower_bridging=[10.0] * 5)
-o_t0, rep_t0, _ = g.build(prusa_tower, {"tip_step": 0})
-check("tower 0 (default) leaves the tower settings alone", not any(k in o_t0 for k in TOWER_KEYS), str({k: o_t0.get(k) for k in TOWER_KEYS}))
+o_t0, rep_t0, _ = g.build(dict(prusa_tower, nozzle_diameter=[0.4] * 5), {"tip_step": 0})
+check("tower 0 (auto) on a 0.4 nozzle leaves the tower settings alone (10 mm bridges = 25 x 0.4)",
+      not any(k in o_t0 for k in TOWER_KEYS) and any(r.startswith("tower 0 (auto, 0.4 mm nozzle): the profile's tower") for r in rep_t0),
+      str({k: o_t0.get(k) for k in TOWER_KEYS}) + str([r for r in rep_t0 if "tower" in r]))
+for dia, want in ((0.6, 15), (0.8, 20), (0.25, None)):
+    o_a, rep_a, _ = g.build(dict(prusa_tower, nozzle_diameter=[dia] * 5), {"tip_step": 0})
+    got = o_a.get("wipe_tower_bridging")
+    check(f"tower 0 (auto) on a {dia} nozzle: bridges {want or 'left at 10'} mm, width and spacing untouched",
+          (got == {i: want for i in range(1, 6)} if want else got is None)
+          and "wipe_tower_width" not in o_a and "wipe_tower_extra_spacing" not in o_a,
+          str(got) + str([r for r in rep_a if "tower" in r]))
+o_a6, _, _ = g.build(dict(prusa_tower, nozzle_diameter=[0.6] * 5), {"tip_step": 0})
+check("tower 0 (auto) on 0.6: purge and full height unchanged",
+      o_a6.get("filament_minimal_purge_on_wipe_tower") == g.build(dict(mixed, nozzle_diameter=[0.6] * 5), {"tip_step": 0})[0].get("filament_minimal_purge_on_wipe_tower")
+      and o_a6.get("wipe_tower_no_sparse_layers") is False)
+o_a8c, _, _ = g.build(dict(prusa_tower, nozzle_diameter=[0.8] * 5), {"tip_step": 0, "tower": 1})
+check("tower 1 on a 0.8 nozzle: bridges take the longer of 15 and the nozzle's 20 mm",
+      o_a8c.get("wipe_tower_bridging") == {i: 20 for i in range(1, 6)}, str(o_a8c.get("wipe_tower_bridging")))
 o_t1, rep_t1, _ = g.build(prusa_tower, {"tip_step": 0, "tower": 1})
 check("tower 1: width 60 -> 50", o_t1.get("wipe_tower_width") == 50, str(o_t1.get("wipe_tower_width")))
 check("tower 1: purge line spacing 110% -> 100 (a plain number, as the slicer reads it) on every slot",
