@@ -143,6 +143,20 @@ with contextlib.redirect_stdout(io.StringIO()):
 check("calibrate: filler bands need no mark and record nothing", len(fe) == 1 and fe[0]["model"] == 300)
 check("calibrate: a mark on a filler band is refused", refused(calibrate.ladder_entries, FT, {("100", (2, 1))}, set()))
 
+# --- PrusaSlicer purges whole tower lines: readings record what was really purged ----------
+PT = dict(TEST, prints=[{"number": 1, "level": 60, "key": "60", "bands": [
+    {"pair": [1, 3], "model": 292, "purge": 176, "printed": 193.7},
+    {"pair": [3, 2], "model": 347, "purge": 209, "printed": 207.0}]}])
+with contextlib.redirect_stdout(io.StringIO()):
+    pe, _ = calibrate.ladder_entries(PT, calibrate.parse_marks(["60=13,32"]), set())
+check("calibrate: sharp records the purge really printed when it was more than planned (176 planned, 193.7 printed)",
+      pe[0]["clean"] == 193.7, str(pe[0]["clean"]))
+check("calibrate: sharp keeps the planned purge when less was printed (never claims less than planned)",
+      pe[1]["clean"] == 209.0, str(pe[1]["clean"]))
+gl = ["; CP TOOLCHANGE WIPE", "G1 X50 E4.5", "G1 Y1 E0.1", "G1 X10 E8.3", "; CP TOOLCHANGE END", "G1 X90 E30"]
+check("ladder: one tower purge line is the longest purge line, not other moves",
+      abs(pl.purge_line(gl) - 8.3 * 3.14159265 * 0.875 ** 2) < 0.01, f"{pl.purge_line(gl):.2f}")
+
 # --- ladder readings drive the matrix exactly --------------------------------------------
 cfg = dict(run_modes.CONFIG, printer_model="COREONEMMU3", wiping_volumes_use_custom_matrix=False)
 SL = {i + 1: {"colour": cfg["extruder_colour"][i], "type": "PLA", "vendor": cfg["filament_vendor"][i]} for i in range(5)}

@@ -166,6 +166,11 @@ def ladder_entries(test, sharp, tint):
             sys.exit(f"print {name(lv)}: mark every band, these are missing: {', '.join(missing)}")
     if not read:
         sys.exit("no bands marked")
+    def purged(b):
+        # PrusaSlicer purges in whole tower lines; record what was really purged when it was more
+        # than planned, so a sharp reading never claims less purge than the print got.
+        return float(max(b["purge"], b.get("printed", 0.0)))
+
     out, notes = [], []
     for pair in bands[read[0]]:
         levels = sorted(read, key=lambda lv: bands[lv][pair]["purge"])
@@ -184,7 +189,7 @@ def ladder_entries(test, sharp, tint):
              "date": datetime.date.today().isoformat()}
         note = []
         if ok is not None:
-            e.update(clean=float(bands[ok][pair]["purge"]), above=None, margin=0.0)
+            e.update(clean=purged(bands[ok][pair]), above=None, margin=0.0)
             if ok == levels[0]:
                 if ok in fixed:
                     note.append(f"sharp at {bands[ok][pair]['purge']:.0f} mm3, the smallest purge tested: "
@@ -197,7 +202,7 @@ def ladder_entries(test, sharp, tint):
             if any(seen[lv] == "sharp" for lv in levels[:levels.index(ok)]):
                 note.append("sharp at a smaller purge but tint above it: kept the purge from which it was always sharp")
         else:
-            top = float(band["purge"])
+            top = purged(band)
             step = top - bands[levels[-2]][pair]["purge"] if len(levels) > 1 else 0.25 * band["model"]
             e.update(clean=None, above=top, margin=float(max(step, 0.25 * band["model"])))
             if levels[-1] in fixed:

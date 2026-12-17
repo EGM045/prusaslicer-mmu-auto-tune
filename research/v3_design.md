@@ -244,3 +244,43 @@ Checks:
 | Bin, 697 changes | 396.26 g / 219.24 g / 19h15m05s | 396.26 g / 19h15m06s | 0 of 697 | 6 PASS, 0 FAIL | already best |
 
 The painted Benchy now warns that slots 1-5 still have the default colours. The filament savings in section 5 (L2) arrive only once the ladder is printed and read.
+
+### 0.6 HF ladder and tower study (after Phase 2)
+
+**HF ladder:**
+- The owner prints on the 0.6 HF nozzle.
+- Template: `out/ref/hf06-ladder-template.3mf` is the painted Benchy's HF 0.6 profile with real slot colours (black, white, blue, red; yellow slot 5 unused).
+- Prints: `out/purge_ladder_v3_hf06-100/-80/-60.3mf`, sheet `out/purge_ladder_v3_hf06.html`.
+- Each print: 7 changes + 2 fillers; 44m32s / 15.26 g, 44m02s / 13.71 g, 43m33s / 12.22 g.
+
+**Line rounding:**
+- With 0.6 lines PrusaSlicer purges in whole tower lines of about 20 mm³ (0.4: under 8), so a change purged up to 17.7 mm³ more or 12.4 less than planned.
+- The ladder check now allows one tower purge line.
+- `calibrate.py` records max(planned, really purged), so a sharp reading never claims less purge than the print got.
+
+**Where the tower goes (painted Benchy, HF 0.6, 0.2 mm layers):**
+- Tower 15.85 g of 28.32 g: purge lines 1.1 g, ramming 0.4 g, sparse infill 4.7 g, walls 10.5 g.
+- The tower runs to the last change at 37.4 mm (187 layers).
+- Every layer gets two perimeters, an inner one round the sparse section and the outer wall (`WipeTower::finish_layer`, not a setting): about 0.056 g a layer.
+- The footprint is 60 × 17-28 mm.
+
+**Tower settings, sliced one at a time** (beta1; 0 changes short in every case):
+
+| Variant | Tower g | Total g | Time |
+|---|---|---|---|
+| profile (60 mm, 110 %, 10 mm bridges, cone 25) | 15.85 | 28.32 | 1h14m59s |
+| cone 0 | 15.85 | 28.32 | same (no cone on this tower) |
+| width 45 / 40 / 35 | 15.41 / 15.25 / 15.78 | 27.88 / 27.73 / 28.26 | -1 min |
+| spacing 100 % | 15.19 | 27.67 | 1h14m29s |
+| bridging 15 / 20 | 14.65 / 14.06 | 27.13 / 26.53 | -1.5 / -2 min |
+| Tower 1 (50 mm, 100 %, 15 mm) | 14.00 | 26.47 | 1h12m49s |
+| 40 mm, 100 %, 15 mm | 13.59 | 26.07 | 1h12m09s |
+| 40 mm, 100 %, 20 mm, cone 0 | 12.75 | 25.23 | 1h11m23s |
+| 0.3 mm layers (quality change, not a tower setting) | 13.90 | 27.17 | 57m36s, 10 changes |
+
+**Conclusion:**
+- The purge is already about 7 % of the tower.
+- The rest is structure needed to carry the tower up to the last change. Tower settings can trim it by 12-20 % at most.
+- Bridging past 15 mm is beyond every Prusa profile (5-10 mm), and narrower towers are less stable, so neither is a default.
+- Tower 1 (opt-in since 2.0) is the measured, low-risk cut: -1.85 g on this print.
+- Nothing structural can go without `wipe_tower_no_sparse_layers` (rejected) or fewer layers.

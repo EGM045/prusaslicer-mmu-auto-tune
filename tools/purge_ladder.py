@@ -35,6 +35,7 @@ import datetime
 import html
 import json
 import math
+import re
 import sys
 import tempfile
 import zipfile
@@ -56,6 +57,22 @@ MAX_LEVELS = len(MARK_LAYERS)
 TIP_KEYS = ("filament_cooling_moves", "filament_stamping_distance", "filament_ramming_initial_delay")
 ROUNDING = 8.0        # mm3: PrusaSlicer purges in whole wipe-tower lines, so a change purges its
                       # matrix value give or take a few mm3, in this test and in every normal print
+
+
+def purge_line(lines):
+    """mm3 of the longest purge line on the tower: PrusaSlicer purges in whole lines, so a change
+    purges its matrix value give or take up to this (wider with a bigger nozzle)."""
+    best, inside = 0.0, False
+    for line in lines:
+        if line.startswith("; CP TOOLCHANGE WIPE"):
+            inside = True
+        elif line.startswith("; CP TOOLCHANGE END"):
+            inside = False
+        elif inside and line.startswith("G1") and " X" in line:
+            m = re.search(r" E(-?[\d.]+)", line)
+            if m:
+                best = max(best, float(m.group(1)) * math.pi * 0.875 ** 2)   # 1.75 mm filament
+    return best
 
 
 def fillers(pairs, model, n):
@@ -201,11 +218,12 @@ def verify(out, template, lines, moves, changes, wipes, stray, layout, chain, ba
           "" if got == want else f"got {got[:4]}..., want {want[:4]}...")
 
     real = purges(lines, moves, changes, wipes)
+    tol = max(ROUNDING, purge_line(lines))
     off = [(f"{b['pair'][0]}>{b['pair'][1]}", b["purge"], round(r, 1))
-           for b, r in zip(bands, real) if abs(r - b["purge"]) > ROUNDING]
+           for b, r in zip(bands, real) if abs(r - b["purge"]) > tol]
     diff = [r - b["purge"] for b, r in zip(bands, real)]
-    check(f"every change purged on the tower its ladder purge before the band starts (within {ROUNDING:.0f} mm3 of "
-          "PrusaSlicer's own rounding to whole tower lines)", not off,
+    check(f"every change purged on the tower its ladder purge before the band starts (within one tower purge line, "
+          f"{tol:.0f} mm3: PrusaSlicer rounds to whole lines; the readings use what was really purged)", not off,
           f"{off[:4]}" if off else f"{min(diff):+.1f} to {max(diff):+.1f} mm3")
 
     readings = pt.band_readings(moves, changes, wipes, rect)[:len(bands)]
