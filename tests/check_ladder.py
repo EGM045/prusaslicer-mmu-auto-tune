@@ -192,7 +192,7 @@ with tempfile.TemporaryDirectory() as home:
 # --- ladder readings drive the matrix exactly --------------------------------------------
 cfg = dict(run_modes.CONFIG, printer_model="COREONEMMU3", wiping_volumes_use_custom_matrix=False)
 SL = {i + 1: {"colour": cfg["extruder_colour"][i], "type": "PLA", "vendor": cfg["filament_vendor"][i]} for i in range(5)}
-model, n = Goal().matrix(cfg, {})
+model, n = Goal(baseline=False).matrix(cfg, {})
 TEST["slots"] = {str(k): v for k, v in SL.items()}
 r, _ = read(marks_for({**all_sharp, **{(1, 2): "sst"}}))
 f = Path(tempfile.mkdtemp()) / "m.json"
@@ -215,7 +215,8 @@ def lab_lc(hexstr):
 
 def cls(a, b):
     Lf, Cf = lab_lc(SL[a]["colour"])
-    return ("strong" if Lf < 50 or Cf > 50 else "weak") + " into " + ("light" if lab_lc(SL[b]["colour"])[0] > 70 else "dark")
+    src = "dark" if Lf < 30 else ("strong" if Lf < 50 or Cf > 50 else "weak")
+    return src + " into " + ("light" if lab_lc(SL[b]["colour"])[0] > 70 else "dark")
 
 
 # Untested changes keep the model, except in a colour class the ladder showed clean at less
@@ -240,6 +241,13 @@ check("changes the ladder didn't test: the model, or their class's measured rati
       all(cal[(a - 1) * n + b - 1] == expect(a, b) for a, b in untested),
       str({p: (cal[(p[0] - 1) * n + p[1] - 1], expect(*p)) for p in untested}))
 check("this ladder lowered at least one untested change (sharp at 50 %)", any(expect(*p) < model[(p[0] - 1) * n + p[1] - 1] for p in untested))
+
+# --- reading sheet: a band PrusaSlicer purged above its ladder purge shows what it purged
+v, note = pl.shown_purge({"purge": 29, "printed": 66.3, "least": True})
+check("sheet: a band below PrusaSlicer's least purge shows what was purged and says so",
+      v == 66.3 and "asked 29" in note, f"{v} {note}")
+v, note = pl.shown_purge({"purge": 95, "printed": 101.2, "least": False})
+check("sheet: a band within rounding shows its ladder purge", v == 95 and note == "", f"{v} {note}")
 
 print("\nall passed" if not failures else f"\n{len(failures)} FAILED")
 sys.exit(1 if failures else 0)

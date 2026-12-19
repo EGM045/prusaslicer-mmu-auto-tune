@@ -54,8 +54,15 @@ check("leftover 140 matrix: black slot 2 left to the matrix", 2 not in raised, s
 check("matrix of the wrong size: every slot raised",
       len(goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=[300.0] * 16)).get(KEY, {})) == 5)
 
-stronger = goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=matrix), {"strength": 150})
-check("strength raised after the matrix was written: short slots raised", bool(stronger.get(KEY)), str(stronger.get(KEY)))
+plain_goal = goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=matrix))
+old_saved = goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=matrix),
+                 {"strength": 150, "skip": 34, "tip_step": 2, "tower": 0})
+check("the goal has no settings and ignores settings an older version saved in a project", old_saved == plain_goal)
+import matrix as mxm  # noqa: E402
+check("tools run the goal with the goal's own fixed options",
+      mxm.AUTO == {k: v for k, v in run_modes.lua_to_py(Goal().tune.AUTO).items()}, str(mxm.AUTO))
+check("the goal makes the compact tower (purge lines at 100 % spacing)",
+      set((plain_goal.get("wipe_tower_extra_spacing") or {}).values()) == {100}, str(plain_goal.get("wipe_tower_extra_spacing")))
 
 weaker = goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=matrix), {"strength": 80})
 check("strength lowered: matrix still covers, nothing raised", not weaker.get(KEY), str(weaker.get(KEY)))

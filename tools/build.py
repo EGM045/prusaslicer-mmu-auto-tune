@@ -31,7 +31,7 @@ OUT = ROOT / "plugin"
 LOCAL_OUT = ROOT / "local/plugin"
 MEASURED_LINE = re.compile(r"^M\.DATA = \{\} -- MEASURED DATA.*$", re.M)
 DIST = ROOT / "dist"
-MODULES = ["purge_model", "material_db", "colour_index", "temp_table", "temps", "measured", "tune"]
+MODULES = ["purge_model", "material_db", "colour_index", "temp_table", "temps", "baseline", "measured", "tune"]
 GOALS = {"auto_tune.lua": "mode_auto_tune.lua"}
 
 

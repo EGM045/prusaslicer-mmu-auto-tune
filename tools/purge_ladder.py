@@ -253,12 +253,23 @@ def verify(out, template, lines, moves, changes, wipes, stray, layout, chain, ba
 
     real = purges(lines, moves, changes, wipes)
     tol = max(ROUNDING, purge_line(lines))
+    # Less than planned would test a smaller purge than the sheet says: a failure. More than planned
+    # happens when the ladder asks for less than PrusaSlicer's wipe can do (it always finishes the tower
+    # line it is on); that band then tests what was really purged, which the readings record.
     off = [(f"{b['pair'][0]}>{b['pair'][1]}", b["purge"], round(r, 1))
-           for b, r in zip(bands, real) if abs(r - b["purge"]) > tol]
-    diff = [r - b["purge"] for b, r in zip(bands, real)]
-    check(f"every change purged on the tower its ladder purge before the band starts (within one tower purge line, "
-          f"{tol:.0f} mm3: PrusaSlicer rounds to whole lines; the readings use what was really purged)", not off,
-          f"{off[:4]}" if off else f"{min(diff):+.1f} to {max(diff):+.1f} mm3")
+           for b, r in zip(bands, real) if r < b["purge"] - tol]
+    least = [(f"{b['pair'][0]}>{b['pair'][1]}", b["purge"], round(r, 1))
+             for b, r in zip(bands, real) if r > b["purge"] + tol]
+    for b, r in zip(bands, real):
+        b["least"] = r > b["purge"] + tol
+    diff = [r - b["purge"] for b, r in zip(bands, real) if abs(r - b["purge"]) <= tol]
+    detail = f"{min(diff):+.1f} to {max(diff):+.1f} mm3" if diff else ""
+    if least:
+        detail += ("; " if detail else "") + "below PrusaSlicer's least purge, so these test what it purged: " + \
+            ", ".join(f"{p} {r:g} (asked {a:g})" for p, a, r in least)
+    check(f"every change purged on the tower at least its ladder purge before the band starts (within one tower "
+          f"purge line, {tol:.0f} mm3: PrusaSlicer rounds to whole lines; the readings use what was really purged)",
+          not off, f"{off[:4]}" if off else detail)
 
     readings = pt.band_readings(moves, changes, wipes, rect)[:len(bands)]
     thin = [(f"{b['pair'][0]}>{b['pair'][1]}", round(r["layers"][-1]["reading"]), round(target(b["model"], b["purge"])))
@@ -303,6 +314,16 @@ def verify(out, template, lines, moves, changes, wipes, stray, layout, chain, ba
 
 # --- reading sheet ------------------------------------------------------------------
 
+def shown_purge(band):
+    """Purge to print on the sheet for a band, and a note when PrusaSlicer purged more than asked
+    (the ladder asked for less than its wipe can do), since the band then tests what was purged."""
+    v = band["purge"]
+    got = band.get("printed") or 0
+    if band.get("least") and got > v:
+        return got, f"<div class='muted'>asked {v:.0f}, PrusaSlicer's least</div>"
+    return v, ""
+
+
 def sheet(path, prints, chain, colours, types, data_path, stamp, tips=None):
     def sw(slot):
         c = colours[slot - 1] if slot - 1 < len(colours) else "#888888"
@@ -314,12 +335,12 @@ def sheet(path, prints, chain, colours, types, data_path, stamp, tips=None):
     for k, (a, b) in enumerate(chain):
         cells = []
         for p in prints:
-            v = p["bands"][k]["purge"]
+            v, note = shown_purge(p["bands"][k])
             name = f"r{p['key']}_{a}{b}"
             if p["bands"][k].get("filler"):
                 cells.append(f"<td><div class='v'>{v:.0f} mm&sup3;</div><div class='muted'>filler, not read</div></td>")
                 continue
-            cells.append(f"<td><div class='v'>{v:.0f} mm&sup3;</div><div class='pick' data-level='{p['key']}' data-pair='{a}{b}'>"
+            cells.append(f"<td><div class='v'>{v:.0f} mm&sup3;</div>{note}<div class='pick' data-level='{p['key']}' data-pair='{a}{b}'>"
                          f"<label><input type='radio' name='{name}' value='sharp'> sharp</label>"
                          f"<label><input type='radio' name='{name}' value='tint'> tint</label></div></td>")
         rows.append(f"<tr><td class='n'>{k + 1}</td><td>{sw(a)} &#8594; {sw(b)}</td>"
@@ -417,8 +438,8 @@ def main():
                          "save; 0 tests them all)")
     ap.add_argument("--fixed", type=int, metavar="MM3",
                     help="instead: one print with this purge on every change (65 = Prusa's own Core One PLA purge)")
-    ap.add_argument("--name", help="file name start (default purge_ladder_<nozzle>, e.g. purge_ladder_hf06, "
-                                   "with _tips<N> for --tips N; purge_fixed<MM3> with --fixed)")
+    ap.add_argument("--name", help="file name start (default purge_ladder, with _tips<N> for --tips N; "
+                                   "purge_fixed<MM3> with --fixed)")
     ap.add_argument("--tips", type=int, choices=range(4), default=0,
                     help="MMU Auto-Tune tip setting for the slots tested: 0 community (default), 1 Prusa, "
                          "2 community + 5 s cool-down, 3 community with stamping 45")
@@ -458,7 +479,7 @@ def main():
     container = proj["config_containers"][0]
     flat = mx.flat_config(container["configuration"], container)
     _, params = mx.goal_params(container["configuration"])
-    goal = mx.Goal()
+    goal = mx.Goal(baseline=False)  # levels are shares of the colour model
     nozzle, nozzle_why = goal.nozzle(flat, params)
     dia = float((flat.get("nozzle_diameter") or [0.4])[0])
     print(f"nozzle: {nozzle} {dia:g} mm ({nozzle_why})")
@@ -482,8 +503,7 @@ def main():
         sys.exit(f"slots {', '.join(map(str, defaults))} still have PrusaSlicer's default colours: the ladder tests the "
                  "colours you set, so set each slot's colour to the filament loaded in PrusaSlicer, then run this again")
     prefix = args.name or (f"purge_fixed{args.fixed}" if args.fixed is not None else
-                           f"purge_ladder_{'hf' if nozzle == 'hf' else 'std'}{round(dia * 10):02d}"
-                           + (f"_tips{args.tips}" if args.tips else ""))
+                           "purge_ladder" + (f"_tips{args.tips}" if args.tips else ""))
     for a, b in pairs:
         if max(a, b) > n:
             sys.exit(f"slot {max(a, b)} is not in this project ({n} slots)")

@@ -72,7 +72,9 @@ def flat_config(configuration, container=None):
 class Goal:
     """The plugin's Lua modules from src/, run in lupa."""
 
-    def __init__(self, measured=None):
+    def __init__(self, measured=None, baseline=True):
+        """baseline=False: without the built-in readings (src/baseline.lua), the plain colour
+        model when nothing is measured; the purge ladder plans its levels from that."""
         try:
             from lupa import LuaRuntime
         except ImportError:
@@ -84,6 +86,8 @@ class Goal:
         self.tune = self.lua.eval('(require("tune"))')
         self.last_calibration = None
         self.measured = 0
+        if not baseline:
+            self.lua.execute('(require("measured")).BASELINE = {}')
         if measured:
             data = json.loads(Path(measured).expanduser().read_text())
             entries = data.get("entries", []) if isinstance(data, dict) else data
@@ -136,11 +140,14 @@ class Goal:
         return py(out), list(py(report).values()), list(py(warnings).values())
 
 
+# What the goal runs with (src/tune.lua M.AUTO): it has no settings, and settings saved in a
+# project by an older version are ignored.
+AUTO = {"strength": 100, "skip": 0, "tip_step": 0, "tower": 1}
+
+
 def goal_params(configuration):
     layer = configuration.get("macro_overrides", {}).get(GOAL_KEY)
-    if not layer:
-        return None, {}
-    return layer, {k: v["value"] if isinstance(v, dict) else v for k, v in layer.get("params", {}).items()}
+    return (layer or None), dict(AUTO)
 
 
 def apply(project, goal):
@@ -299,8 +306,7 @@ def report_html(path, project_path, out_path, summaries, stats):
                       + ", ".join(f"slot {b + 1} {v:.0f}" for b, v in per) + " mm³.</p>")
         notes = "".join(f"<li>{esc(x)}</li>" for x in s["report"] if "purge" in x)
         warns = "".join(f'<li class="warn">{esc(x)}</li>' for x in s["warnings"])
-        goal = ("MMU Auto-Tune is on in this project; its purge strength is "
-                f"{s['params'].get('strength', 100)} %.") if s["goal"] else \
+        goal = "MMU Auto-Tune is on in this project." if s["goal"] else \
             "MMU Auto-Tune is not on in this project: the matrix is written, the rest of the profile is unchanged."
         parts.append(f"""
 <section><h2>{esc(s['name'])}</h2><p>{esc(goal)}</p>

@@ -10,7 +10,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Store notes for this version, if any: .github/store-notes/<version>.md.
+      # Without that file the marketplace gets the GitHub release body.
+      - id: notes
+        run: |
+          version=$(jq -r .version plugin/manifest.json)
+          file=".github/store-notes/${version}.md"
+          if [ -f "$file" ]; then
+            { echo 'text<<STORE_NOTES_END'; cat "$file"; echo 'STORE_NOTES_END'; } >> "$GITHUB_OUTPUT"
+          fi
       - uses: prusa3d/plugin-marketplace-publish@v1
         with:
           path: plugin
           private-key: ${{ secrets.PRUSA_SLICER_PLUGIN_MARKETPLACE_SIGNING_KEY }}
+          changelog: ${{ steps.notes.outputs.text }}

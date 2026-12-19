@@ -358,7 +358,7 @@ def main():
     template_conf = container["configuration"]
     flat = mx.flat_config(template_conf, container)
     _, params = mx.goal_params(template_conf)
-    model, n = mx.Goal().matrix(flat, params)
+    model, n = mx.Goal(baseline=False).matrix(flat, params)
     colours = flat.get("extruder_colour") or []
     types = flat.get("filament_type") or []
     for a, b in chain:
@@ -409,7 +409,7 @@ def main():
     checks, info = verify(out, args.template, lines, moves, changes, wipes, stray, readings, blocks, chain,
                           layout, rect, bed, areas, flat)
     sidecar = out.with_suffix(".json")
-    model100, _ = mx.Goal().matrix(flat, dict(params, strength=100))
+    model100, _ = mx.Goal(baseline=False).matrix(flat, dict(params, strength=100))
     write_sidecar(sidecar, Path(args.template), flat, blocks, readings, info, [model100[(a - 1) * n + (b - 1)] for a, b in chain],
                   mx.Goal().nozzle(flat, params)[0])
     report(Path(args.report), out, blocks, chain, layout, readings, colours, types, checks, info, sidecar)

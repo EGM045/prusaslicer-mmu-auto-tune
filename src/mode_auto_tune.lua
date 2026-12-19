@@ -6,17 +6,15 @@ info = {
     type = "print.print_mode",
     title = "MMU Auto-Tune",
     condition = "feeder.base_model =~ /.*MMU.*/ and not feeder.single_mode",
-    params = {
-        {name = "strength", label = "Purge strength (%) - raise if colours bleed", type = "int", default = 100},
-        {name = "skip", label = "Unused slots (e.g. 34 = ignore slots 3 and 4)", type = "int", default = 0},
-        {name = "tip_step", label = "Tips: 0 community, 1 Prusa, 2 +5 s cool-down, 3 stamping 45 (see README)", type = "int", default = 0},
-        {name = "tower", label = "Tower: 0 auto for your nozzle, 1 compact (smaller, less stable; see README)", type = "int", default = 0}
-    }
+    params = {}
 }
 
+-- No settings: everything is automatic. Purge from the slot colours for this nozzle,
+-- community tips, the compact tower sized for the nozzle. Settings saved in a project by
+-- an older version are ignored.
 function execute(opts)
     local tune = require("tune")
-    local out, report, warnings = tune.build(api.config, opts, {purge = true, tips = true, safeguards = true})
+    local out, report, warnings = tune.build(api.config, tune.AUTO, {purge = true, tips = true, safeguards = true})
     tune.log("MMU Auto-Tune", report, warnings)
     return out
 end

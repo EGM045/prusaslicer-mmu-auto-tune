@@ -2529,13 +2529,45 @@ end
 return M
 end
 
+__modules["baseline"] = function()
+-- Built-in purge ladder readings, used when there are none of your own for the printer.
+-- Taken on a Core One with MMU3, 0.4 nozzle, PLA in black, white, blue, red and yellow 
+-- (tools/purge_ladder.py, 100/60/30 % and a 50 % follow-up for black into light colours,
+-- December 2026). They lower changes by colour group only, with one 20 %
+-- step of margin and never below 95 mm3 (src/measured.lua): never as exact readings, so
+-- another brand of the same colour is not purged at what these filaments needed.
+return {
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#000000", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#0019FF", type = "PLA", vendor = "Prusa Polymers"}, clean = 93.3, margin = 0.0, model = 292.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#0019FF", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#000000", type = "PLA", vendor = "Prusa Polymers"}, clean = 44.3, margin = 0.0, model = 115.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#000000", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#FF0000", type = "PLA", vendor = "Prusa Polymers"}, clean = 95.0, margin = 0.0, model = 316.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#FF0000", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#000000", type = "PLA", vendor = "Prusa Polymers"}, clean = 44.3, margin = 0.0, model = 114.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#FFDE00", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#FFFEFE", type = "PLA", vendor = "Prusa Polymers"}, clean = 107.6, margin = 0.0, model = 346.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#FFFEFE", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#0019FF", type = "PLA", vendor = "Prusa Polymers"}, clean = 44.3, margin = 0.0, model = 120.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#0019FF", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#FFFEFE", type = "PLA", vendor = "Prusa Polymers"}, clean = 107.6, margin = 0.0, model = 347.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#FFFEFE", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#FF0000", type = "PLA", vendor = "Prusa Polymers"}, clean = 44.3, margin = 0.0, model = 115.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#FF0000", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#FFFEFE", type = "PLA", vendor = "Prusa Polymers"}, clean = 107.6, margin = 0.0, model = 344.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#FFFEFE", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#FFDE00", type = "PLA", vendor = "Prusa Polymers"}, clean = 42.9, margin = 0.0, model = 112.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#FFDE00", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#0019FF", type = "PLA", vendor = "Prusa Polymers"}, clean = 94.1, margin = 0.0, model = 292.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#0019FF", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#FF0000", type = "PLA", vendor = "Prusa Polymers"}, clean = 95.0, margin = 0.0, model = 316.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#FF0000", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#0019FF", type = "PLA", vendor = "Prusa Polymers"}, clean = 94.1, margin = 0.0, model = 292.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#0019FF", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#FFDE00", type = "PLA", vendor = "Prusa Polymers"}, clean = 97.0, margin = 0.0, model = 322.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#FFDE00", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#FF0000", type = "PLA", vendor = "Prusa Polymers"}, clean = 43.0, margin = 0.0, model = 143.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#FF0000", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#FFDE00", type = "PLA", vendor = "Prusa Polymers"}, clean = 79.6, margin = 0.0, model = 257.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#FFDE00", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#000000", type = "PLA", vendor = "Prusa Polymers"}, clean = 42.9, margin = 0.0, model = 117.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#000000", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#FFFEFE", type = "PLA", vendor = "Prusa Polymers"}, clean = 162.1, margin = 0.0, model = 314.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#FFFEFE", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#000000", type = "PLA", vendor = "Prusa Polymers"}, clean = 44.3, margin = 0.0, model = 95.0, date = "2026-12-18"},
+    {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#000000", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#FFDE00", type = "PLA", vendor = "Prusa Polymers"}, clean = 162.1, margin = 0.0, model = 322.0, date = "2026-12-18"},
+}
+end
+
 __modules["measured"] = function()
 -- Purge measured on your printer with the purge test (tools/purge_test.py, then
 -- tools/calibrate.py). Empty in the released plugin: a local build with
 -- tools/build.py --measured fills DATA, and tools/matrix.py --measured sets it.
 --
 -- Each entry is one colour change measured on one printer:
---   printer, purging: printer_model and multimaterial_purging (80 = 0.4 nozzle, 240 = HF 0.4)
+--   printer, purging: printer_model and multimaterial_purging when measured (readings scale by
+--     the current purging / this one, so one ladder serves every nozzle of the printer)
 --   nozzle: "standard" or "hf", from the printer profile (missing: hf when purging is 200 or more, else standard)
 --   diameter: nozzle diameter (mm); a missing one matches any
 --   from, to: {colour = "#RRGGBB", type = "PLA", vendor = "..."}
@@ -2546,6 +2578,10 @@ __modules["measured"] = function()
 local M = {}
 
 M.DATA = {} -- MEASURED DATA (tools/build.py --measured replaces this line)
+
+-- Built-in readings (src/baseline.lua), used only when DATA has none for the printer, and
+-- only to lower changes by colour group: never as exact readings of a change.
+M.BASELINE = load_module("baseline")
 
 function M.set(data)
     M.DATA = data or {}
@@ -2578,18 +2614,49 @@ local function kind_of(e)
     return "standard"
 end
 
--- Entries measured on this printer and nozzle (a printer, purging or diameter that is
--- unknown matches; standard and High Flow readings never mix).
-function M.for_printer(printer, purging, nozzle, diameter)
+-- Printer model without its MMU suffix: PrusaSlicer 3 names the same Core One "COREONE" in
+-- one MMU3 profile and "COREONEMMU3" in another, and readings are only ever taken with the MMU.
+function M.printer_family(model)
+    if type(model) ~= "string" then return "" end
+    return (model:upper():gsub("%s", ""):gsub("MMU%d*$", ""))
+end
+
+-- Entries measured on this printer, with any nozzle (a printer or purging that is unknown
+-- matches). One purge ladder serves every nozzle: the printer profile's purge setting
+-- (multimaterial_purging) is what sets the purge for a nozzle, so a reading taken where it
+-- was e.purging is scaled by purging / e.purging here (PrusaSlicer 3 gives the Core One
+-- MMU3 80 on every nozzle: factor 1). Each entry comes back as a copy with
+-- same_nozzle = true when it was measured on this nozzle kind and diameter.
+local function printer_entries(list, printer, purging, nozzle, diameter, class_only)
     local out = {}
-    for _, e in ipairs(M.DATA) do
-        local d_ok = not tonumber(e.diameter) or not diameter or math.abs(tonumber(e.diameter) - diameter) < 0.01
-        local p_ok = not e.printer or e.printer == "" or not printer or printer == "" or e.printer == printer
-        local n_ok = not e.purging or not purging or math.abs(e.purging - purging) < 0.5
-        local k_ok = not nozzle or kind_of(e) == nozzle
-        if p_ok and n_ok and k_ok and d_ok and (e.clean or e.above) then out[#out + 1] = e end
+    for _, e in ipairs(list) do
+        local p_ok = not e.printer or e.printer == "" or not printer or printer == ""
+            or M.printer_family(e.printer) == M.printer_family(printer)
+        if p_ok and (e.clean or e.above) then
+            local f = 1
+            if tonumber(e.purging) and tonumber(e.purging) > 0 and tonumber(purging) and purging > 0 then
+                f = purging / tonumber(e.purging)
+            end
+            local c = {}
+            for k, v in pairs(e) do c[k] = v end
+            c.clean = e.clean and e.clean * f
+            c.above = e.above and e.above * f
+            c.margin = (e.margin or 0) * f
+            c.factor = f
+            local d_ok = not tonumber(e.diameter) or not diameter or math.abs(tonumber(e.diameter) - diameter) < 0.01
+            c.same_nozzle = d_ok and (not nozzle or kind_of(e) == nozzle)
+            c.class_only = class_only or nil
+            out[#out + 1] = c
+        end
     end
     return out
+end
+
+-- Your readings for this printer; when there are none, the built-in ones (class_only).
+function M.for_printer(printer, purging, nozzle, diameter)
+    local own = printer_entries(M.DATA, printer, purging, nozzle, diameter, false)
+    if #own > 0 then return own, false end
+    return printer_entries(M.BASELINE or {}, printer, purging, nozzle, diameter, true), true
 end
 
 local function need_of(e)
@@ -2616,7 +2683,7 @@ end
 --   no measurement: model x scale factor (only ever raised), or model x its colour class's
 --     ratio when the purge ladder showed that whole class clean at less (M.class_ratios)
 -- fit (optional): {classify = function(from_hex, to_hex) -> class key or nil, floor = mm3}.
--- Returns nil when nothing was measured on this printer and nozzle.
+-- Returns nil when nothing was measured on this printer.
 
 -- Lowering a colour class: one ladder step of margin on top of the worst reading, and at
 -- least this many changes of the class measured clean.
@@ -2627,11 +2694,23 @@ M.CLASS_MIN = 2
 -- lowered only when nothing measured on this printer needed more than the model (k == 1),
 -- none of its changes stayed tinted, and at least CLASS_MIN of them printed clean: then to
 -- the worst clean / model ratio in the class plus CLASS_STEP, never above 1.
+-- Class of a change between two filaments ({colour, type}): the colour class plus the
+-- filament types, so a PLA ladder never lowers PETG or ASA changes. nil when unknown.
+function M.class_key(classify, from, to)
+    if not classify or not from or not to then return nil end
+    local key = classify(from.colour, to.colour)
+    if not key then return nil end
+    local tf = string.upper(tostring(from.type or ""))
+    local tt = string.upper(tostring(to.type or ""))
+    if tf == "" or tt == "" then return nil end
+    return key .. " " .. (tf == tt and tf or (tf .. ">" .. tt))
+end
+
 function M.class_ratios(entries, classify, k)
     if not classify or k > 1 then return {} end
     local worst, count, tinted = {}, {}, {}
     for _, e in ipairs(entries) do
-        local key = classify(e.from and e.from.colour, e.to and e.to.colour)
+        local key = M.class_key(classify, e.from, e.to)
         local m = tonumber(e.model)
         if key then
             if not e.clean then
@@ -2653,23 +2732,34 @@ function M.class_ratios(entries, classify, k)
 end
 
 function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, diameter, fit)
-    local entries = M.for_printer(printer, purging, nozzle, diameter)
+    local entries, builtin = M.for_printer(printer, purging, nozzle, diameter)
     if #entries == 0 then return nil end
     local k = M.scale(entries)
     local sf = math.max(1, (strength or 100) / 100)
     local classify = fit and fit.classify
     local floor = fit and tonumber(fit.floor) or 0
     local ratios = M.class_ratios(entries, classify, k)
-    local flat, info = {}, {k = k, entries = #entries, measured = {}, above = {}, classes = ratios, lowered = {}}
+    local other = 0
+    for _, e in ipairs(entries) do if not e.same_nozzle then other = other + 1 end end
+    local flat, info = {}, {k = k, entries = #entries, other_nozzle = other, measured = {}, above = {}, classes = ratios,
+        lowered = {}, builtin = builtin}
     for from = 1, n do
         for to = 1, n do
             local i = (from - 1) * n + to
             local v = tonumber(model_flat[i]) or 0
             if from ~= to then
+                -- This nozzle's own reading of the change when there is one, else the one that
+                -- needs the most purge (a reading never clean outranks one that was).
                 local hit
                 if slots[from] and slots[to] then
                     for _, e in ipairs(entries) do
-                        if M.same_filament(e.from, slots[from]) and M.same_filament(e.to, slots[to]) then hit = e end
+                        if not e.class_only and M.same_filament(e.from, slots[from]) and M.same_filament(e.to, slots[to]) then
+                            if not hit or (e.same_nozzle and not hit.same_nozzle)
+                                or (e.same_nozzle == hit.same_nozzle
+                                    and ((not e.clean and hit.clean) or ((not e.clean) == (not hit.clean) and need_of(e) > need_of(hit)))) then
+                                hit = e
+                            end
+                        end
                     end
                 end
                 if hit and hit.clean then
@@ -2679,7 +2769,7 @@ function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, d
                     v = math.max(v * k, need_of(hit) * sf)
                     info.above[#info.above + 1] = {from, to}
                 else
-                    local key = classify and slots[from] and slots[to] and classify(slots[from].colour, slots[to].colour)
+                    local key = classify and M.class_key(classify, slots[from], slots[to])
                     local r = key and ratios[key]
                     if r and v > floor then
                         v = math.max(v * r, floor)
@@ -2736,6 +2826,10 @@ M.index_traits = index_traits
 -- purges, -1.9 g on a 6-change Benchy, -2.2 g on a 400-change Benchy, -3.8 g on
 -- a 698-change bin (research/v2_design.md section 3).
 M.COMPACT_TOWER = {width = 50, spacing = 100, bridging = 15}
+-- What the print goal runs with: it has no settings. Purge at the colour model (or the
+-- purge ladder readings), every loaded slot counted, community tips (each material's own
+-- tips where there is no community setting), the compact tower.
+M.AUTO = {strength = 100, skip = 0, tip_step = 0, tower = 1}
 -- Tower 0 (auto, the default): sparse bridges sized to the nozzle as Prusa's own
 -- profiles size them, 25 x the nozzle diameter (Core One and MK4: 10 mm at 0.4;
 -- 0.25 nozzle profiles: 6 mm). A wider nozzle lays wider, thicker lines that span
@@ -2905,19 +2999,25 @@ local function slot_inputs(slots)
 end
 
 -- Colour class of a change, for lowering unmeasured changes after a purge ladder
--- (src/measured.lua class_ratios): into a light colour (L* above 70) or not, from a
--- strong colour (dark, L* below 50, or saturated, C* above 50) or a weak one. The two
--- signals the colour model's purge rises with. nil when a colour is unknown.
+-- (src/measured.lua class_ratios): into a light colour (L* above 70) or not, from a dark
+-- colour (L* below 30: black, dark grey, navy, purple), a strong one (L* below 50 or
+-- saturated, C* above 50) or a weak one. Dark sources have their own class because they
+-- bleed into light colours far longer than bright ones: on the first 0.4 ladder black ->
+-- white and black -> yellow tinted at 30 % while blue, red and yellow -> white were sharp.
+-- nil when a colour is unknown.
+M.DARK_L = 30
 function M.colour_class(from, to)
     deps()
     local Lf, Cf = model.lab(from)
     local Lt = model.lab(to)
     if not Lf or not Lt then return nil end
-    return ((Lf < 50 or Cf > 50) and "strong" or "weak") .. " into " .. (Lt > 70 and "light" or "dark")
+    local src = Lf < M.DARK_L and "dark" or ((Lf < 50 or Cf > 50) and "strong" or "weak")
+    return src .. " into " .. (Lt > 70 and "light" or "dark")
 end
 
 -- The colour model's purge for every pair, calibrated by purge test measurements
--- when there are any for this printer and nozzle (src/measured.lua).
+-- when there are any for this printer, from any nozzle, else lowered by colour group from
+-- the built-in readings (src/measured.lua, src/baseline.lua).
 -- Returns flat, n, info (info is nil when only the model was used).
 local function purge_matrix(config, slots, active, popts)
     local colours, infos = slot_inputs(slots)
@@ -2955,9 +3055,22 @@ function M.matrix(config, opts)
 end
 
 local function calibration_line(info)
+    if info.builtin then
+        local cls = {}
+        for key, r in pairs(info.classes or {}) do cls[#cls + 1] = string.format("%s x %.2f", key, r) end
+        table.sort(cls)
+        if #info.lowered == 0 then
+            return "purge: colour model (the built-in purge ladder has no colour group for these changes)"
+        end
+        return string.format("purge: %d change%s lowered by colour group from the built-in purge ladder (Core One, PLA; %s)",
+            #info.lowered, #info.lowered == 1 and "" or "s", table.concat(cls, ", "))
+    end
     local s = string.format("purge calibrated by %d purge test measurement%s: %d change%s measured, %d never clean in the test, the rest x %.2f",
         info.entries, info.entries == 1 and "" or "s", #info.measured, #info.measured == 1 and "" or "s",
         #info.above, info.k)
+    if (info.other_nozzle or 0) > 0 then
+        s = s .. string.format(" (%d of them from another nozzle, scaled by the printer's purge setting)", info.other_nozzle)
+    end
     local cls = {}
     for key, r in pairs(info.classes or {}) do cls[#cls + 1] = string.format("%s x %.2f", key, r) end
     table.sort(cls)
@@ -2997,8 +3110,8 @@ function M.build(config, opts, what)
         -- Measured on this printer: each slot gets the worst calibrated change into it.
         local cal_flat, cal_n, cal = purge_matrix(config, slots, active, popts)
         if not cal and #measured.DATA > 0 then
-            report[#report + 1] = string.format("purge test readings are for another printer or nozzle "
-                .. "(%d kept); this %s uses the colour model", #measured.DATA, M.NOZZLE_LABEL[kind])
+            report[#report + 1] = string.format("purge test readings are for another printer "
+                .. "(%d kept); this printer uses the colour model", #measured.DATA)
         end
         if cal then
             mult, vol, from = {}, {}, {}
@@ -3206,7 +3319,7 @@ function M.build(config, opts, what)
         -- width 50 mm, purge lines at 100 % spacing, 15 mm sparse bridges (or the
         -- nozzle's, if longer). The purge itself is unchanged; the risk is a less
         -- stable tower (see README).
-        local tower_mode = math.floor(clampi(opts.tower, 0, 1, 0))
+        local tower_mode = math.floor(clampi(opts.tower, 0, 1, 1))
         local dia = tonumber(slot_list(config, "nozzle_diameter")[1])
         local nozzle_bridge = dia and math.floor(dia * M.BRIDGE_PER_NOZZLE * 10 + 0.5) / 10 or nil
         local function lengthen_bridges(target, changed)
@@ -3329,17 +3442,15 @@ info = {
     type = "print.print_mode",
     title = "MMU Auto-Tune",
     condition = "feeder.base_model =~ /.*MMU.*/ and not feeder.single_mode",
-    params = {
-        {name = "strength", label = "Purge strength (%) - raise if colours bleed", type = "int", default = 100},
-        {name = "skip", label = "Unused slots (e.g. 34 = ignore slots 3 and 4)", type = "int", default = 0},
-        {name = "tip_step", label = "Tips: 0 community, 1 Prusa, 2 +5 s cool-down, 3 stamping 45 (see README)", type = "int", default = 0},
-        {name = "tower", label = "Tower: 0 auto for your nozzle, 1 compact (smaller, less stable; see README)", type = "int", default = 0}
-    }
+    params = {}
 }
 
+-- No settings: everything is automatic. Purge from the slot colours for this nozzle,
+-- community tips, the compact tower sized for the nozzle. Settings saved in a project by
+-- an older version are ignored.
 function execute(opts)
     local tune = load_module("tune")
-    local out, report, warnings = tune.build(api.config, opts, {purge = true, tips = true, safeguards = true})
+    local out, report, warnings = tune.build(api.config, tune.AUTO, {purge = true, tips = true, safeguards = true})
     tune.log("MMU Auto-Tune", report, warnings)
     return out
 end

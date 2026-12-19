@@ -34,6 +34,10 @@ M.index_traits = index_traits
 -- purges, -1.9 g on a 6-change Benchy, -2.2 g on a 400-change Benchy, -3.8 g on
 -- a 698-change bin (research/v2_design.md section 3).
 M.COMPACT_TOWER = {width = 50, spacing = 100, bridging = 15}
+-- What the print goal runs with: it has no settings. Purge at the colour model (or the
+-- purge ladder readings), every loaded slot counted, community tips (each material's own
+-- tips where there is no community setting), the compact tower.
+M.AUTO = {strength = 100, skip = 0, tip_step = 0, tower = 1}
 -- Tower 0 (auto, the default): sparse bridges sized to the nozzle as Prusa's own
 -- profiles size them, 25 x the nozzle diameter (Core One and MK4: 10 mm at 0.4;
 -- 0.25 nozzle profiles: 6 mm). A wider nozzle lays wider, thicker lines that span
@@ -203,19 +207,25 @@ local function slot_inputs(slots)
 end
 
 -- Colour class of a change, for lowering unmeasured changes after a purge ladder
--- (src/measured.lua class_ratios): into a light colour (L* above 70) or not, from a
--- strong colour (dark, L* below 50, or saturated, C* above 50) or a weak one. The two
--- signals the colour model's purge rises with. nil when a colour is unknown.
+-- (src/measured.lua class_ratios): into a light colour (L* above 70) or not, from a dark
+-- colour (L* below 30: black, dark grey, navy, purple), a strong one (L* below 50 or
+-- saturated, C* above 50) or a weak one. Dark sources have their own class because they
+-- bleed into light colours far longer than bright ones: on the first 0.4 ladder black ->
+-- white and black -> yellow tinted at 30 % while blue, red and yellow -> white were sharp.
+-- nil when a colour is unknown.
+M.DARK_L = 30
 function M.colour_class(from, to)
     deps()
     local Lf, Cf = model.lab(from)
     local Lt = model.lab(to)
     if not Lf or not Lt then return nil end
-    return ((Lf < 50 or Cf > 50) and "strong" or "weak") .. " into " .. (Lt > 70 and "light" or "dark")
+    local src = Lf < M.DARK_L and "dark" or ((Lf < 50 or Cf > 50) and "strong" or "weak")
+    return src .. " into " .. (Lt > 70 and "light" or "dark")
 end
 
 -- The colour model's purge for every pair, calibrated by purge test measurements
--- when there are any for this printer and nozzle (src/measured.lua).
+-- when there are any for this printer, from any nozzle, else lowered by colour group from
+-- the built-in readings (src/measured.lua, src/baseline.lua).
 -- Returns flat, n, info (info is nil when only the model was used).
 local function purge_matrix(config, slots, active, popts)
     local colours, infos = slot_inputs(slots)
@@ -253,9 +263,22 @@ function M.matrix(config, opts)
 end
 
 local function calibration_line(info)
+    if info.builtin then
+        local cls = {}
+        for key, r in pairs(info.classes or {}) do cls[#cls + 1] = string.format("%s x %.2f", key, r) end
+        table.sort(cls)
+        if #info.lowered == 0 then
+            return "purge: colour model (the built-in purge ladder has no colour group for these changes)"
+        end
+        return string.format("purge: %d change%s lowered by colour group from the built-in purge ladder (Core One, PLA; %s)",
+            #info.lowered, #info.lowered == 1 and "" or "s", table.concat(cls, ", "))
+    end
     local s = string.format("purge calibrated by %d purge test measurement%s: %d change%s measured, %d never clean in the test, the rest x %.2f",
         info.entries, info.entries == 1 and "" or "s", #info.measured, #info.measured == 1 and "" or "s",
         #info.above, info.k)
+    if (info.other_nozzle or 0) > 0 then
+        s = s .. string.format(" (%d of them from another nozzle, scaled by the printer's purge setting)", info.other_nozzle)
+    end
     local cls = {}
     for key, r in pairs(info.classes or {}) do cls[#cls + 1] = string.format("%s x %.2f", key, r) end
     table.sort(cls)
@@ -295,8 +318,8 @@ function M.build(config, opts, what)
         -- Measured on this printer: each slot gets the worst calibrated change into it.
         local cal_flat, cal_n, cal = purge_matrix(config, slots, active, popts)
         if not cal and #measured.DATA > 0 then
-            report[#report + 1] = string.format("purge test readings are for another printer or nozzle "
-                .. "(%d kept); this %s uses the colour model", #measured.DATA, M.NOZZLE_LABEL[kind])
+            report[#report + 1] = string.format("purge test readings are for another printer "
+                .. "(%d kept); this printer uses the colour model", #measured.DATA)
         end
         if cal then
             mult, vol, from = {}, {}, {}
@@ -504,7 +527,7 @@ function M.build(config, opts, what)
         -- width 50 mm, purge lines at 100 % spacing, 15 mm sparse bridges (or the
         -- nozzle's, if longer). The purge itself is unchanged; the risk is a less
         -- stable tower (see README).
-        local tower_mode = math.floor(clampi(opts.tower, 0, 1, 0))
+        local tower_mode = math.floor(clampi(opts.tower, 0, 1, 1))
         local dia = tonumber(slot_list(config, "nozzle_diameter")[1])
         local nozzle_bridge = dia and math.floor(dia * M.BRIDGE_PER_NOZZLE * 10 + 0.5) / 10 or nil
         local function lengthen_bridges(target, changed)

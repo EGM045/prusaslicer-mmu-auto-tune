@@ -48,10 +48,12 @@ def entry(a, b, clean=None, above=None, margin=38.5, model=None, **kw):
 tmp = Path(tempfile.mkdtemp())
 
 
-def goal_with(entries):
+def goal_with(entries, baseline=False):
+    """The goal with these readings; without the built-in ones unless asked, so the tests
+    below see only what the entries do."""
     path = tmp / f"m{len(list(tmp.iterdir()))}.json"
     path.write_text(json.dumps({"version": 1, "entries": entries}))
-    return Goal(path)
+    return Goal(path, baseline=baseline)
 
 
 def quiet(fn, *a):
@@ -59,18 +61,50 @@ def quiet(fn, *a):
         return fn(*a)
 
 
-model, n = Goal().matrix(CONFIG, {})
+model, n = Goal(baseline=False).matrix(CONFIG, {})
 M = lambda a, b: model[(a - 1) * n + (b - 1)]  # noqa: E731
 
 # --- nothing measured: unchanged ------------------------------------------------------
-g0 = goal_with([])
+g0 = Goal(baseline=False)
 m0, _ = g0.matrix(CONFIG, {})
-check("no measurements: matrix is the colour model's", m0 == model)
-check("no measurements: goal output unchanged", quiet(g0.build, CONFIG, {}) == quiet(Goal().build, CONFIG, {}))
+check("no measurements, no built-in readings: matrix is the colour model's", m0 == model)
+
+# --- built-in readings (src/baseline.lua): Core One PLA ladder, by colour group only -----
+import lupa  # noqa: E402,F401
+bl_goal = Goal()
+bl, _ = bl_goal.matrix(CONFIG, {})
+check("built-in readings: no change above the colour model", all(bl[i] <= model[i] for i in range(n * n)),
+      str([(i, bl[i], model[i]) for i in range(n * n) if bl[i] > model[i]]))
+check("built-in readings: lowered changes never below 95",
+      all(bl[i] >= 95 or bl[i] == model[i] for i in range(n * n) if model[i] > 0), str(bl))
+check("built-in readings lower some changes on a Core One with PLA", any(bl[i] < model[i] for i in range(n * n)))
+check("built-in readings are reported", bl_goal.last_calibration and "built-in purge ladder" in bl_goal.last_calibration,
+      str(bl_goal.last_calibration))
+check("built-in readings: none on another printer", Goal().matrix(dict(CONFIG, printer_model="MK4SMMU3"), {})[0] == model)
+petg_cfg = dict(CONFIG, filament_type=["PETG"] * 5)
+check("built-in readings: none for PETG",
+      Goal().matrix(petg_cfg, {})[0] == Goal(baseline=False).matrix(petg_cfg, {})[0])
+check("your own readings replace the built-in ones",
+      goal_with([entry(2, 1, clean=200.0, margin=0.0, model=M(2, 1))], baseline=True).matrix(CONFIG, {})[0][(4 - 1) * n] == M(4, 1))
+check("readings for another printer only: the built-in ones still apply here",
+      goal_with([entry(2, 1, clean=34.0, model=M(2, 1), printer="MK4MMU3")], baseline=True).matrix(CONFIG, {})[0] == bl)
+same = dict(CONFIG, extruder_colour=["#000000", "#FFFEFE", "#0019FF", "#FF0000", "#FFDE00"],
+            filament_colour=["#000000", "#FFFEFE", "#0019FF", "#FF0000", "#FFDE00"], filament_vendor=["Prusa Polymers"] * 5)
+same_bl, _ = Goal().matrix(same, {})
+same_model, _ = Goal(baseline=False).matrix(same, {})
+check("built-in readings are never used as exact readings, even for the same filaments",
+      162 < same_bl[(1 - 1) * n + 1] < same_model[(1 - 1) * n + 1], f"black->white {same_bl[1]} model {same_model[1]}")
 other = goal_with([entry(2, 1, clean=34.0, model=M(2, 1), printer="MK4MMU3")])
 check("a measurement from another printer is ignored", other.matrix(CONFIG, {})[0] == model)
+same_core = goal_with([entry(2, 1, clean=150.0, margin=0.0, model=M(2, 1))])
+check("a Core One reading named COREONEMMU3 is used where the profile says COREONE",
+      same_core.matrix(dict(CONFIG, printer_model="COREONE"), {})[0][(2 - 1) * n] == 150)
+check("printer family drops only the MMU suffix", goal_with([entry(2, 1, clean=150.0, margin=0.0, model=M(2, 1),
+      printer="MK4MMU3")]).matrix(dict(CONFIG, printer_model="COREONE"), {})[0] == model)
 hf = goal_with([entry(2, 1, clean=34.0, model=M(2, 1), purging=240)])
-check("a measurement with another nozzle (HF, purging 240) is ignored", hf.matrix(CONFIG, {})[0] == model)
+check("a measurement where the profile purged 240 is scaled to this profile's 80 (x 1/3)",
+      hf.matrix(CONFIG, {})[0][(2 - 1) * n] == math.ceil((34.0 + 38.5) * 80 / 240 - 1e-6),
+      str(hf.matrix(CONFIG, {})[0][(2 - 1) * n]))
 
 # --- measured, clean ------------------------------------------------------------------
 # black (slot 2) -> white (slot 1): read clean at 231.8 mm3, margin 38.5 -> 270.3, model is higher
@@ -126,49 +160,64 @@ def lab_lc(hexstr):
 def cls(a, b):
     Lf, Cf = lab_lc(SLOT[a]["colour"])
     Lt, _ = lab_lc(SLOT[b]["colour"])
-    return ("strong" if Lf < 50 or Cf > 50 else "weak") + " into " + ("light" if Lt > 70 else "dark")
+    src = "dark" if Lf < 30 else ("strong" if Lf < 50 or Cf > 50 else "weak")
+    return src + " into " + ("light" if Lt > 70 else "dark")
 
 
 PAIRS = [(a, b) for a in range(1, 6) for b in range(1, 6) if a != b]
 SIL = [p for p in PAIRS if cls(*p) == "strong into light"]
-check("test colours: black and the reds into white and sky blue are 'strong into light'",
-      sorted(SIL) == [(2, 1), (2, 3), (4, 1), (4, 3), (5, 1), (5, 3)], str(SIL))
-# ladder readings (no margin: the ladder purges exactly as a print does): black -> white
-# sharp at 50 % of the model, red -> white at 55 % -> the class may go to 55 % + 20 % = 75 %
-l21 = entry(2, 1, clean=round(0.50 * M(2, 1), 1), margin=0, model=M(2, 1))
-l41 = entry(4, 1, clean=round(0.55 * M(4, 1), 1), margin=0, model=M(4, 1))
-r = max(l21["clean"] / M(2, 1), l41["clean"] / M(4, 1)) + 0.2
-g = goal_with([l21, l41])
+DIL = [p for p in PAIRS if cls(*p) == "dark into light"]
+check("test colours: the reds into white and sky blue are 'strong into light'",
+      sorted(SIL) == [(4, 1), (4, 3), (5, 1), (5, 3)], str(SIL))
+check("test colours: black into white and sky blue is 'dark into light'", sorted(DIL) == [(2, 1), (2, 3)], str(DIL))
+# ladder readings (no margin: the ladder purges exactly as a print does): red -> white
+# sharp at 50 % of the model, the other red -> white at 55 % -> the class may go to 75 %
+l41 = entry(4, 1, clean=round(0.50 * M(4, 1), 1), margin=0, model=M(4, 1))
+l51 = entry(5, 1, clean=round(0.55 * M(5, 1), 1), margin=0, model=M(5, 1))
+r = max(l41["clean"] / M(4, 1), l51["clean"] / M(5, 1)) + 0.2
+g = goal_with([l41, l51])
 cal, _ = g.matrix(CONFIG, {})
 check("class clean at <= 55 %: its unmeasured changes go to worst ratio + one 20 % step",
-      all(C(a, b) == math.ceil(max(M(a, b) * r, 95) - 1e-6) for a, b in SIL if (a, b) not in ((2, 1), (4, 1))),
-      f"r {r:.3f}; 2>3 {M(2, 3):.0f} -> {C(2, 3):.0f}")
-check("class lowering: measured changes keep their own reading", C(2, 1) == math.ceil(l21["clean"]) and C(4, 1) == math.ceil(l41["clean"]))
+      all(C(a, b) == math.ceil(max(M(a, b) * r, 95) - 1e-6) for a, b in SIL if (a, b) not in ((4, 1), (5, 1))),
+      f"r {r:.3f}; 4>3 {M(4, 3):.0f} -> {C(4, 3):.0f}")
+check("class lowering: measured changes keep their own reading", C(4, 1) == math.ceil(l41["clean"]) and C(5, 1) == math.ceil(l51["clean"]))
 check("class lowering: other classes keep the model", all(C(a, b) == M(a, b) for a, b in PAIRS if a and cls(a, b) != "strong into light"))
-check("class lowering is reported", g.last_calibration and "4 unmeasured changes lowered" in g.last_calibration
-      and "strong into light x 0.75" in g.last_calibration, g.last_calibration)
-g = goal_with([l21])
+check("class lowering is reported", g.last_calibration and "2 unmeasured changes lowered" in g.last_calibration
+      and "strong into light PLA x 0.75" in g.last_calibration, g.last_calibration)
+g = goal_with([l41])
 check("one clean change is not enough to lower its class", all(g.matrix(CONFIG, {})[0][(a - 1) * n + (b - 1)] == M(a, b)
-      for a, b in SIL if (a, b) != (2, 1)))
-t51 = entry(5, 1, above=round(0.9 * M(5, 1), 1), margin=0, model=M(5, 1))
-g = goal_with([l21, l41, t51])
+      for a, b in SIL if (a, b) != (4, 1)))
+t21 = entry(2, 1, above=round(0.3 * M(2, 1), 1), margin=0, model=M(2, 1))
+g = goal_with([l41, l51, t21])
 cal, _ = g.matrix(CONFIG, {})
-check("a change of the class that stayed tinted: no lowering in that class",
-      all(C(a, b) == M(a, b) for a, b in SIL if (a, b) not in ((2, 1), (4, 1), (5, 1))))
+check("black -> white tinted: bright colours into light are still lowered, black -> sky blue is not",
+      C(4, 3) == math.ceil(max(M(4, 3) * r, 95) - 1e-6) and C(2, 3) == M(2, 3) and C(2, 1) == M(2, 1),
+      f"4>3 {C(4, 3)} 2>3 {C(2, 3)} vs {M(2, 3)}")
+t53 = entry(5, 3, above=round(0.9 * M(5, 3), 1), margin=0, model=M(5, 3))
+g = goal_with([l41, l51, t53])
+cal, _ = g.matrix(CONFIG, {})
+check("a change of the class that stayed tinted: no lowering in that class", C(4, 3) == M(4, 3))
+g = goal_with([l41, l51])
+petg = dict(CONFIG, filament_type=["PETG"] * 5)
+petg_cal = g.matrix(petg, {})[0]
+petg_model = goal_with([]).matrix(petg, {})[0]
+check("PLA ladder readings never lower a PETG change of the same colours",
+      all(petg_cal[(a - 1) * n + (b - 1)] == petg_model[(a - 1) * n + (b - 1)] for a, b in PAIRS),
+      str({p: (petg_cal[(p[0] - 1) * n + (p[1] - 1)], petg_model[(p[0] - 1) * n + (p[1] - 1)]) for p in SIL}))
 short = entry(1, 2, clean=M(1, 2) * 1.3, margin=0, model=M(1, 2))
-g = goal_with([l21, l41, short])
+g = goal_with([l41, l51, short])
 cal, _ = g.matrix(CONFIG, {})
 k_short = 1.3
 check("any change short of the model: no class lowered, all unmeasured raised as before",
-      all(C(a, b) == math.ceil(M(a, b) * k_short - 1e-6) for a, b in PAIRS if (a, b) not in ((2, 1), (4, 1), (1, 2))))
-near = [entry(2, 1, clean=round(0.85 * M(2, 1), 1), margin=0, model=M(2, 1)), entry(4, 1, clean=round(0.82 * M(4, 1), 1), margin=0, model=M(4, 1))]
+      all(C(a, b) == math.ceil(M(a, b) * k_short - 1e-6) for a, b in PAIRS if (a, b) not in ((4, 1), (5, 1), (1, 2))))
+near = [entry(4, 1, clean=round(0.85 * M(4, 1), 1), margin=0, model=M(4, 1)), entry(5, 1, clean=round(0.82 * M(5, 1), 1), margin=0, model=M(5, 1))]
 cal, _ = goal_with(near).matrix(CONFIG, {})
-check("clean at 85 %: + one step is 105 %, so nothing is lowered", all(C(a, b) == M(a, b) for a, b in SIL if (a, b) not in ((2, 1), (4, 1))))
+check("clean at 85 %: + one step is 105 %, so nothing is lowered", all(C(a, b) == M(a, b) for a, b in SIL if (a, b) not in ((4, 1), (5, 1))))
 SID = [p for p in PAIRS if cls(*p) == "strong into dark"]
-d = [entry(2, 4, clean=round(0.35 * M(2, 4), 1), margin=0, model=M(2, 4)), entry(2, 5, clean=round(0.35 * M(2, 5), 1), margin=0, model=M(2, 5))]
+d = [entry(4, 2, clean=round(0.35 * M(4, 2), 1), margin=0, model=M(4, 2)), entry(5, 2, clean=round(0.35 * M(5, 2), 1), margin=0, model=M(5, 2))]
 cal, _ = goal_with(d).matrix(CONFIG, {})
 check("class lowering never goes below the measured floor of 95",
-      all(C(a, b) >= 95 for a, b in SID) and any(C(a, b) == 95 for a, b in SID if (a, b) not in ((2, 4), (2, 5))),
+      all(C(a, b) >= 95 for a, b in SID if (a, b) not in ((4, 2), (5, 2))) and any(C(a, b) == 95 for a, b in SID if (a, b) not in ((4, 2), (5, 2))),
       str({p: C(*p) for p in SID}))
 
 # --- matching the filament --------------------------------------------------------------
@@ -227,9 +276,10 @@ check("strings are byte-escaped in the build", build.lua_literal('a"\\é') == '"
 
 # --- nozzle: standard or High Flow, as the printer profile says ---------------------------
 # Prusa's CHT nozzle is its high-flow nozzle; PrusaSlicer 3 purges HF like the standard
-# nozzle. The kind only keeps one nozzle's readings off the other.
+# nozzle. One ladder serves every nozzle: readings scale by the profile's purge setting, and a
+# reading from the nozzle in use comes before one from another nozzle.
 hf_cfg = dict(CONFIG, nozzle_high_flow=[True] * 5)
-check("HF profile: same purge as the standard nozzle (as PrusaSlicer 3's presets)", Goal().matrix(hf_cfg, {})[0] == model)
+check("HF profile: same purge as the standard nozzle (as PrusaSlicer 3's presets)", Goal(baseline=False).matrix(hf_cfg, {})[0] == model)
 check("nozzle kind from the profile: nozzle_high_flow, or an old HF purging base of 240",
       Goal().nozzle(hf_cfg)[0] == "hf" and Goal().nozzle(dict(CONFIG, multimaterial_purging=240))[0] == "hf"
       and Goal().nozzle(CONFIG) == ("standard", "printer profile"))
@@ -237,15 +287,28 @@ check("the goal has no nozzle setting of its own", 'name = "nozzle"' not in (HER
 e_hf = entry(2, 1, clean=120.0, margin=0.0, model=M(2, 1), nozzle="hf")
 g = goal_with([e_hf])
 check("an HF measurement is used on an HF profile", g.matrix(hf_cfg, {})[0][(2 - 1) * n] == 120)
-check("an HF measurement is not used on a standard profile", g.matrix(CONFIG, {})[0] == model)
-check("a standard measurement is not used on an HF profile", goal_with([e21]).matrix(hf_cfg, {})[0] == model)
+check("an HF measurement is used on a standard profile with the same purge setting", g.matrix(CONFIG, {})[0][(2 - 1) * n] == 120)
+check("a standard measurement is used on an HF profile", goal_with([e21]).matrix(hf_cfg, {})[0][(2 - 1) * n] == math.ceil(270.3))
+both = goal_with([e21, e_hf])
+check("both nozzles measured: the HF profile uses its own reading", both.matrix(hf_cfg, {})[0][(2 - 1) * n] == 120)
+check("both nozzles measured: the standard profile uses its own reading",
+      both.matrix(CONFIG, {})[0][(2 - 1) * n] == math.ceil(270.3))
+e_hf_hi = entry(2, 1, clean=300.0, margin=0.0, model=M(2, 1), nozzle="hf")
+e_06_lo = entry(2, 1, clean=110.0, margin=0.0, model=M(2, 1), nozzle="hf", diameter=0.6)
+check("two readings from other nozzles: the larger purge wins",
+      goal_with([e_06_lo, e_hf_hi]).matrix(CONFIG, {})[0][(2 - 1) * n] == 300
+      and goal_with([e_hf_hi, e_06_lo]).matrix(CONFIG, {})[0][(2 - 1) * n] == 300)
 check("an old measurement with no nozzle counts as standard", goal_with([e21]).matrix(CONFIG, {})[0][(2 - 1) * n] == math.ceil(270.3))
 out, report, _ = quiet(Goal().build, hf_cfg, {})
 check("goal reports the nozzle", any(r == "nozzle: High Flow nozzle (printer profile: high flow nozzle)" for r in report), str(report[:2]))
 out, report, _ = quiet(goal_with([e21]).build, dict(hf_cfg, nozzle_diameter=[0.6] * 5), {})
-check("goal on an HF 0.6 with standard readings: says so and uses the colour model",
+check("goal on an HF 0.6 with standard 0.4 readings: uses them and says they are from another nozzle",
       any(r == "nozzle: 0.6 mm High Flow nozzle (printer profile: high flow nozzle)" for r in report)
-      and any("readings are for another printer or nozzle (1 kept); this High Flow nozzle uses the colour model" in r for r in report)
+      and any("calibrated" in r and "1 of them from another nozzle, scaled by the printer's purge setting" in r for r in report),
+      str(report[:3]))
+out, report, _ = quiet(goal_with([entry(2, 1, clean=34.0, model=M(2, 1), printer="MK4MMU3")]).build, CONFIG, {})
+check("goal with readings from another printer only: says so and uses the colour model",
+      any("readings are for another printer (1 kept); this printer uses the colour model" in r for r in report)
       and not any("calibrated" in r for r in report), str(report[:3]))
 check("calibrate: the same change on the other nozzle is a separate measurement",
       calibrate.identity(e21) != calibrate.identity(e_hf) and calibrate.nozzle_of(e21) == "standard"
@@ -256,7 +319,8 @@ with contextlib.redirect_stdout(io.StringIO()):
     le, _ = calibrate.ladder_entries(lt, {("100", (1, 2))}, set())
 check("calibrate: a ladder printed on an HF profile records hf", le[0]["nozzle"] == "hf")
 e_06 = entry(2, 1, clean=120.0, margin=0.0, model=M(2, 1), diameter=0.6)
-check("a measurement on a 0.6 nozzle is not used on a 0.4", goal_with([e_06]).matrix(dict(CONFIG, nozzle_diameter=[0.4] * 5), {})[0] == model)
+check("a measurement on a 0.6 nozzle is used on a 0.4 with the same purge setting",
+      goal_with([e_06]).matrix(dict(CONFIG, nozzle_diameter=[0.4] * 5), {})[0][(2 - 1) * n] == 120)
 check("a measurement on a 0.6 nozzle is used on a 0.6",
       goal_with([e_06]).matrix(dict(CONFIG, nozzle_diameter=[0.6] * 5), {})[0][(2 - 1) * n] == 120)
 check("calibrate: 0.4 and 0.6 readings are separate", calibrate.identity(e_06) != calibrate.identity(dict(e_06, diameter=0.4)))
