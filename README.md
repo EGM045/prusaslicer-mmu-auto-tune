@@ -31,9 +31,9 @@ There are no settings. The goal works everything out from your printer profile a
 
 ## What it changes
 
-- **Purge, from your slot colours.** Each change is scored by how much leftover old colour would still be visible in the new one. Strong colours (black, blue, red, green) going into light or different colours get the most; going into black gets the least. On a Core One with PLA, that score is then lowered by colour group from a purge ladder printed on a Core One MMU3 (black, white, blue, red and yellow PLA): every change in it was clean at 30–50 % of the score. Each group gets the worst it needed plus 20 %, never below 95 mm³, so the slot purges on that printer drop by about a third (into white 347 → 225 mm³, into black 117 → 95). Print your own ladder to go further (see below). Silk, translucent, PETG and material changes get extra. Every change into or out of a water-soluble support (PVA, BVOH) purges at least 240 mm³, as Prusa asks for them, and never less than the soluble filament's own profile purge.
+- **Purge, from your slot colours.** Each change is scored by how much leftover old colour would still be visible in the new one. Strong colours (black, blue, red, green) going into light or different colours get the most; going into black gets the least. On a Core One with PLA, the purge then comes from a purge ladder printed on a Core One MMU3 (black, white, blue, red and yellow PLA), where every change was clean at 30–50 % of the score. Colours close to those (CIEDE2000 up to 5, any brand) use that change's own reading plus 20 %. Other colours are lowered by colour group, to the worst the group needed plus a 20 % step. Neither goes below 95 mm³. With those five colours the slot purges are about half the plain score (into white 347 → 195 mm³, into red 316 → 114, into black 117 → 95). Print your own ladder to go further (see below). Silk, translucent, PETG and material changes get extra. Every change into or out of a water-soluble support (PVA, BVOH) purges at least 240 mm³, as Prusa asks for them, and never less than the soluble filament's own profile purge.
 - **Temperatures.** Brand-matched nozzle temperatures when a slot's filament is recognised. Otherwise left alone.
-- **Wipe tower on, full height.** The tower is where PrusaSlicer shapes the filament tip (ramming, cooling moves, pulling it back) before the MMU unloads it. Without the tower the printer changes filament with no tip shaping, and a stringy tip can jam the MMU. The goal turns the tower on and prints it on every layer, so the nozzle never drops onto a short tower.
+- **Wipe tower on.** The tower is where PrusaSlicer shapes the filament tip (ramming, cooling moves, pulling it back) before the MMU unloads it. Without the tower the printer changes filament with no tip shaping, and a stringy tip can jam the MMU. The goal always turns the tower on. Its height is your choice, see [No sparse layers](#no-sparse-layers-experimental).
 - **Tip warnings.** Warns if a slot's filament has no cooling moves, no ramming, or would ram below the printer's extrusion limit (170 °C, or what the start G-code sets with `M302`: 155 °C in Prusa's Core One profile). The printer would then skip the ramming.
 - **Tips, per material.** PLA gets 5 cooling moves and stamping 49 mm, from what Core One and MK4S MMU3 owners report works, instead of Prusa's 2 and 45. PETG, ASA, ABS, PC and the other MMU materials keep their own profile's tips. Ramming and its cooler nozzle stay each profile's own. See [Tips](#tips).
 - **Outer wall last.** Leftover colour ends up on inner walls.
@@ -65,15 +65,21 @@ python3 -I tools/purge_check.py --compare before.gcode after.gcode   # no change
 
 ## Tower size
 
-Most of the tower is not purge. On the 4-colour Benchy below, the purge lines are 1.1 g of the tower's 16.8 g; the rest is walls, the old filament's ramming, and sparse layers that keep every layer as deep as the deepest layer above it. So the goal makes the tower as small as it can without touching the purge, the tips or its full height:
+Most of the tower is not purge. On the 4-colour Benchy below, the purge lines are 1.1 g of the tower's 16.8 g; the rest is walls, the old filament's ramming, and sparse layers that keep every layer as deep as the deepest layer above it. So the goal makes the tower as small as it can without touching the purge or the tips:
 
 - **50 mm wide** (Prusa's profiles use 60).
 - **Purge lines packed at 100 % spacing**, the slicer's minimum (profiles use 110 %).
 - **Sparse layers bridge 15 mm**, or 25 × the nozzle if that is longer (0.8: 20 mm). Prusa's profiles use 10 mm on every nozzle from 0.4 up, though they bridge about 25 × the nozzle on smaller ones.
 
-A profile setting that is already more compact is left as it is. The tower still prints on every layer, so the nozzle never drops onto a short tower.
+A profile setting that is already more compact is left as it is.
 
 Measured on PrusaSlicer 3.0 beta1 with the purge matrix: 1.9 g less on a 4-colour Benchy with 6 changes (28.3 → 26.5 g, 2 minutes faster), 2.2 g on a Benchy with 400 changes and 3.8 g on a bin with 698. A lighter tower is easier to knock over, so watch the first layers of a tall print. `tools/tower_parts.py print.gcode` shows where a tower's filament goes (purge, ramming, sparse layers, walls), counting only filament laid down.
+
+### No sparse layers (experimental)
+
+By default the tower prints on every layer, so it is as tall as the print. PrusaSlicer's own option **Print Settings > Multi-material > Wipe tower > No sparse layers (EXPERIMENTAL)** skips the layers without a colour change. The goal leaves that option as you set it (up to 1.2.0 it forced it off). On a 5-colour Benchy with 35 changes it took the print from 32.5 g to 20.6 g and 2h30 to 2h18.
+
+**It can crash the toolhead into the print.** For every colour change the nozzle drops beside the print to reach the short tower, 32 mm on that Benchy, and PrusaSlicer does not check for a collision. Move the tower at least 75 mm from every object (the Core One profile's extruder clearance radius), look at the travel moves in the preview, and watch the first print. The last unload at the end of the print happens at full height, above the short tower, so expect a string or blob there.
 
 ## Measure your printer: purge ladder
 
@@ -105,9 +111,9 @@ The test files have MMU Auto-Tune turned off, because it would change the purge;
 
 ### What the readings do
 
-Until you have readings of your own for your printer, the goal uses the built-in ones (`src/baseline.lua`, Core One, PLA) by colour group only, as described in the last point below. Your own readings replace them.
+Until you have readings of your own for your printer, the goal uses the built-in ones (`src/baseline.lua`, Core One, PLA), for close colours and by colour group, as described in the last points below. Your own readings replace them.
 
-The results go to `local/measurements.json`, kept for your printer and the two filaments (colour, type, vendor), so they apply to any project with the same filaments and to every nozzle on that printer (scaled by its purge setting, see above). `tools/matrix.py` uses that file from then on:
+The results go to `local/measurements.json`, kept for your printer and the two filaments (colour, type, vendor), so they apply as read to any project with the same filaments (another brand, or a close colour, gets the reading plus 20 %, at least 95 mm³) and to every nozzle on that printer (scaled by its purge setting, see above). `tools/matrix.py` uses that file from then on:
 
 - **A change that printed sharp** gets the smallest purge from which it was sharp at every bigger purge too. Nothing is added: the ladder purged exactly as a normal print does.
 - **Sharp at the smallest purge tested** means it may need even less: `calibrate.py` gives the command for a ladder with smaller purges.

@@ -212,15 +212,32 @@ end
 -- saturated, C* above 50) or a weak one. Dark sources have their own class because they
 -- bleed into light colours far longer than bright ones: on the first 0.4 ladder black ->
 -- white and black -> yellow tinted at 30 % while blue, red and yellow -> white were sharp.
+-- Dark colours that are not black or grey (navy; chroma above DARK_C) into a light colour are
+-- "deep": the dark readings are all from black, and published purge data for another printer
+-- has navy -> yellow needing about half as much again as black -> yellow, so black's readings
+-- never lower them.
 -- nil when a colour is unknown.
 M.DARK_L = 30
+M.DARK_C = 20
 function M.colour_class(from, to)
     deps()
     local Lf, Cf = model.lab(from)
     local Lt = model.lab(to)
     if not Lf or not Lt then return nil end
     local src = Lf < M.DARK_L and "dark" or ((Lf < 50 or Cf > 50) and "strong" or "weak")
+    if src == "dark" and Lt > 70 and Cf > M.DARK_C then src = "deep" end
     return src .. " into " .. (Lt > 70 and "light" or "dark")
+end
+
+-- Two colours this close (CIEDE2000) share purge readings of the same material: about the
+-- difference between two brands' blacks or whites.
+M.CLOSE_DE = 5
+function M.close_colours(a, b)
+    deps()
+    local L1, _, a1, b1 = model.lab(a)
+    local L2, _, a2, b2 = model.lab(b)
+    if not L1 or not L2 then return false end
+    return model.de2000(L1, a1, b1, L2, a2, b2) <= M.CLOSE_DE
 end
 
 -- The colour model's purge for every pair, calibrated by purge test measurements
@@ -235,7 +252,7 @@ local function purge_matrix(config, slots, active, popts)
     local cal, info = measured.calibrate(slots, flat, n, popts.strength,
         type(printer) == "string" and printer or nil, tonumber(purging), popts.nozzle_kind,
         tonumber(slot_list(config, "nozzle_diameter")[1]),
-        {classify = M.colour_class, floor = math.max(popts.floor or model.FLOOR, model.FLOOR)})
+        {classify = M.colour_class, close = M.close_colours, floor = math.max(popts.floor or model.FLOOR, model.FLOOR)})
     local out = cal or flat
     -- Calibration never takes a soluble change below its floor.
     for f = 1, n do
@@ -267,17 +284,28 @@ local function calibration_line(info)
         local cls = {}
         for key, r in pairs(info.classes or {}) do cls[#cls + 1] = string.format("%s x %.2f", key, r) end
         table.sort(cls)
-        if #info.lowered == 0 then
+        local parts = {}
+        if #info.near > 0 then
+            parts[1] = string.format("%d change%s from the reading of close colours + 20 %%", #info.near, #info.near == 1 and "" or "s")
+        end
+        if #info.lowered > 0 then
+            parts[#parts + 1] = string.format("%d change%s lowered by colour group (%s)",
+                #info.lowered, #info.lowered == 1 and "" or "s", table.concat(cls, ", "))
+        end
+        if #parts == 0 then
             return "purge: colour model (the built-in purge ladder has no colour group for these changes)"
         end
-        return string.format("purge: %d change%s lowered by colour group from the built-in purge ladder (Core One, PLA; %s)",
-            #info.lowered, #info.lowered == 1 and "" or "s", table.concat(cls, ", "))
+        return "purge, from the built-in purge ladder (Core One, PLA): " .. table.concat(parts, ", ")
     end
     local s = string.format("purge calibrated by %d purge test measurement%s: %d change%s measured, %d never clean in the test, the rest x %.2f",
         info.entries, info.entries == 1 and "" or "s", #info.measured, #info.measured == 1 and "" or "s",
         #info.above, info.k)
     if (info.other_nozzle or 0) > 0 then
         s = s .. string.format(" (%d of them from another nozzle, scaled by the printer's purge setting)", info.other_nozzle)
+    end
+    if #info.near > 0 then
+        s = s .. string.format("; %d change%s from the reading of close colours or another brand, + 20 %%",
+            #info.near, #info.near == 1 and "" or "s")
     end
     local cls = {}
     for key, r in pairs(info.classes or {}) do cls[#cls + 1] = string.format("%s x %.2f", key, r) end
@@ -516,11 +544,17 @@ function M.build(config, opts, what)
         local epf = {}
         for i = 1, #slots do epf[i] = false end
         out.external_perimeters_first = epf
-        -- Full-height wipe tower on every layer: with "no sparse layers" the
-        -- nozzle drops down to a short tower between colour changes and can hit
-        -- the print. A full tower costs material but avoids collisions and layer
-        -- shifts. Global print key, so a plain value (a per-slot table is dropped).
-        out.wipe_tower_no_sparse_layers = false
+        -- Sparse tower layers are the profile's own choice: Print Settings > Multi-material >
+        -- Wipe tower > "No sparse layers (EXPERIMENTAL)", off in Prusa's profiles. Off gives
+        -- the full-height tower. On, the tower is only as tall as its colour changes and the
+        -- nozzle drops down beside the print for each one, so the report warns.
+        if try(function() return config:value("wipe_tower_no_sparse_layers") end) == true then
+            local radius = tonumber(try(function() return config:value("extruder_clearance_radius") end))
+            warnings[#warnings + 1] = "No sparse layers (EXPERIMENTAL) is on: for every colour change the nozzle drops down to a "
+                .. "short tower beside the print, and the toolhead can hit the print. Keep the tower "
+                .. (radius and radius > 0 and string.format("at least %g mm (the profile's extruder clearance radius)", radius) or "well")
+                .. " away from every object"
+        end
         -- Tower 0 (auto): the profile's tower with sparse bridges sized to the nozzle
         -- (M.BRIDGE_PER_NOZZLE). Tower 1 (opt-in): a smaller tower body as well.
         -- Each setting only moves toward the compact value, never away from it:

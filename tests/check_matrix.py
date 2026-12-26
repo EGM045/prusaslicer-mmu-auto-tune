@@ -44,7 +44,7 @@ check("no custom matrix: every slot's minimal purge is raised", len(off.get(KEY,
 own = goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=matrix))
 check("own matrix: no minimal purge is raised", not own.get(KEY), str(own.get(KEY)))
 check("own matrix: temperatures and wall order still set",
-      "external_perimeters_first" in own and own.get("wipe_tower_no_sparse_layers") is False)
+      "external_perimeters_first" in own and "wipe_tower_no_sparse_layers" not in own)
 
 stale = goal(dict(BASE, wiping_volumes_use_custom_matrix=True))
 raised = stale.get(KEY, {})

@@ -218,9 +218,8 @@ for dia, want in ((0.6, 15), (0.8, 20), (0.25, None)):
           and "wipe_tower_width" not in o_a and "wipe_tower_extra_spacing" not in o_a,
           str(got) + str([r for r in rep_a if "tower" in r]))
 o_a6, _, _ = g.build(dict(prusa_tower, nozzle_diameter=[0.6] * 5), {"tip_step": 0, "tower": 0})
-check("tower 0 (auto) on 0.6: purge and full height unchanged",
-      o_a6.get("filament_minimal_purge_on_wipe_tower") == g.build(dict(mixed, nozzle_diameter=[0.6] * 5), {"tip_step": 0})[0].get("filament_minimal_purge_on_wipe_tower")
-      and o_a6.get("wipe_tower_no_sparse_layers") is False)
+check("tower 0 (auto) on 0.6: purge unchanged",
+      o_a6.get("filament_minimal_purge_on_wipe_tower") == g.build(dict(mixed, nozzle_diameter=[0.6] * 5), {"tip_step": 0})[0].get("filament_minimal_purge_on_wipe_tower"))
 o_a8c, _, _ = g.build(dict(prusa_tower, nozzle_diameter=[0.8] * 5), {"tip_step": 0, "tower": 1})
 check("tower 1 on a 0.8 nozzle: bridges take the longer of 15 and the nozzle's 20 mm",
       o_a8c.get("wipe_tower_bridging") == {i: 20 for i in range(1, 6)}, str(o_a8c.get("wipe_tower_bridging")))
@@ -239,7 +238,12 @@ check("tower 1: report says what changed", any(r.startswith("tower 1 (compact): 
 check("tower 1: purge per slot unchanged",
       o_t1.get("filament_minimal_purge_on_wipe_tower") == o_t0.get("filament_minimal_purge_on_wipe_tower")
       and o_t1.get("filament_purge_multiplier") == o_t0.get("filament_purge_multiplier"))
-check("tower 1: full-height tower kept", o_t1.get("wipe_tower_no_sparse_layers") is False and o_t1.get("wipe_tower") is True)
+check("the tower stays on, and No sparse layers is left to the print profile",
+      o_t1.get("wipe_tower") is True and "wipe_tower_no_sparse_layers" not in o_t1)
+for on in (True, False):
+    o_ns, _, w_ns = g.build(dict(prusa_tower, wipe_tower_no_sparse_layers=on), {"tip_step": 0, "tower": 1})
+    check(f"No sparse layers {'on: kept, with a collision warning' if on else 'off: no warning'}; nothing else changes",
+          any("toolhead can hit the print" in w for w in w_ns) == on and o_ns == o_t1, str(w_ns)[:200])
 small_tower = dict(mixed, wipe_tower_width=40.0, wipe_tower_extra_spacing=["100%"] * 5, wipe_tower_bridging=[20.0] * 5)
 o_ts, rep_ts, _ = g.build(small_tower, {"tip_step": 0, "tower": 1})
 check("tower 1 never enlarges a tower that is already smaller", not any(k in o_ts for k in TOWER_KEYS)

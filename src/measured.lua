@@ -16,8 +16,9 @@ local M = {}
 
 M.DATA = {} -- MEASURED DATA (tools/build.py --measured replaces this line)
 
--- Built-in readings (src/baseline.lua), used only when DATA has none for the printer, and
--- only to lower changes by colour group: never as exact readings of a change.
+-- Built-in readings (src/baseline.lua), used only when DATA has none for the printer: for
+-- changes between close colours of the same material (M.close_filament) and to lower the
+-- others by colour group, both with margin. Never as exact readings of a change.
 M.BASELINE = require("baseline")
 
 function M.set(data)
@@ -43,6 +44,17 @@ function M.same_filament(f, slot)
     if text(f.type) ~= text(slot.type) then return false end
     local fv, sv = text(f.vendor), text(slot.vendor)
     return fv == "" or sv == "" or fv == sv
+end
+
+-- The measured filament or one close to it: same material, any vendor, and a colour within
+-- close (tune.lua: CIEDE2000 up to M.CLOSE_DE). Another brand's black is still black, but it
+-- is another filament, so its reading gets M.NEAR_MARGIN on top and the floor below.
+function M.close_filament(f, slot, close)
+    if not close or type(f) ~= "table" or type(slot) ~= "table" then return false end
+    local ft, st = text(f.type), text(slot.type)
+    if ft == "" or ft ~= st then return false end
+    local fh, sh = hex(f.colour), hex(slot.colour)
+    return fh ~= nil and sh ~= nil and (fh == sh or close(fh, sh))
 end
 
 local function kind_of(e)
@@ -117,14 +129,19 @@ end
 -- Calibrated purge matrix from the model's matrix (flattened, row = old slot).
 --   measured change: clean + margin, raised by the purge strength above 100 % (never lowered by it)
 --   never clean in the test: the larger of the scaled model and the band top + margin
+--   close colours measured (M.close_filament), clean: model x that reading's own clean / model
+--     ratio x NEAR_MARGIN, never below the floor (so a silk or translucent slot keeps its extra)
 --   no measurement: model x scale factor (only ever raised), or model x its colour class's
 --     ratio when the purge ladder showed that whole class clean at less (M.class_ratios)
--- fit (optional): {classify = function(from_hex, to_hex) -> class key or nil, floor = mm3}.
+-- fit (optional): {classify = function(from_hex, to_hex) -> class key or nil, floor = mm3,
+--   close = function(hex, hex) -> true when the colours are close}.
 -- Returns nil when nothing was measured on this printer.
 
 -- Lowering a colour class: one ladder step of margin on top of the worst reading, and at
 -- least this many changes of the class measured clean.
 M.CLASS_STEP = 0.2
+-- Margin on a reading of a close colour or another brand of the same colour.
+M.NEAR_MARGIN = 1.2
 M.CLASS_MIN = 2
 
 -- Ratio (<= 1) the unmeasured changes of each colour class may be purged at. A class is
@@ -174,12 +191,13 @@ function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, d
     local k = M.scale(entries)
     local sf = math.max(1, (strength or 100) / 100)
     local classify = fit and fit.classify
+    local close = fit and fit.close
     local floor = fit and tonumber(fit.floor) or 0
     local ratios = M.class_ratios(entries, classify, k)
     local other = 0
     for _, e in ipairs(entries) do if not e.same_nozzle then other = other + 1 end end
     local flat, info = {}, {k = k, entries = #entries, other_nozzle = other, measured = {}, above = {}, classes = ratios,
-        lowered = {}, builtin = builtin}
+        lowered = {}, near = {}, builtin = builtin}
     for from = 1, n do
         for to = 1, n do
             local i = (from - 1) * n + to
@@ -188,8 +206,16 @@ function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, d
                 -- This nozzle's own reading of the change when there is one, else the one that
                 -- needs the most purge (a reading never clean outranks one that was).
                 local hit
+                local near -- the close reading that needs the largest share of the model
                 if slots[from] and slots[to] then
                     for _, e in ipairs(entries) do
+                        local m = tonumber(e.model)
+                        if m and m > 0 and M.close_filament(e.from, slots[from], close)
+                            and M.close_filament(e.to, slots[to], close) then
+                            local r = need_of(e) / m * M.NEAR_MARGIN
+                            if not near or r > near.r then near = {r = r} end
+                            if not e.clean then near.tinted = true end
+                        end
                         if not e.class_only and M.same_filament(e.from, slots[from]) and M.same_filament(e.to, slots[to]) then
                             if not hit or (e.same_nozzle and not hit.same_nozzle)
                                 or (e.same_nozzle == hit.same_nozzle
@@ -205,6 +231,11 @@ function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, d
                 elseif hit then
                     v = math.max(v * k, need_of(hit) * sf)
                     info.above[#info.above + 1] = {from, to}
+                elseif near and not near.tinted and k == 1 and near.r < 1 and v > floor then
+                    v = math.max(v * near.r, floor)
+                    info.near[#info.near + 1] = {from, to}
+                elseif near and near.tinted then
+                    v = v * math.max(k, near.r)
                 else
                     local key = classify and M.class_key(classify, slots[from], slots[to])
                     local r = key and ratios[key]

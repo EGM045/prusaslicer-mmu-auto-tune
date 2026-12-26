@@ -1,9 +1,10 @@
 -- Built-in purge ladder readings, used when there are none of your own for the printer.
--- Taken on a Core One with MMU3, 0.4 nozzle, PLA in black, white, blue, red and yellow 
+-- Taken on a Core One with MMU3, 0.4 nozzle, PLA in black, white, blue, red and yellow
 -- (tools/purge_ladder.py, 100/60/30 % and a 50 % follow-up for black into light colours,
--- December 2026). They lower changes by colour group only, with one 20 %
--- step of margin and never below 95 mm3 (src/measured.lua): never as exact readings, so
--- another brand of the same colour is not purged at what these filaments needed.
+-- December 2026). Changes between close colours of PLA use that reading plus 20 %, other
+-- PLA changes are lowered by colour group with one 20 % step of margin, and neither goes
+-- below 95 mm3 (src/measured.lua): never the bare reading, as another brand of the same
+-- colour can need more than these filaments did.
 return {
     {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#000000", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#0019FF", type = "PLA", vendor = "Prusa Polymers"}, clean = 93.3, margin = 0.0, model = 292.0, date = "2026-12-18"},
     {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#0019FF", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#000000", type = "PLA", vendor = "Prusa Polymers"}, clean = 44.3, margin = 0.0, model = 115.0, date = "2026-12-18"},

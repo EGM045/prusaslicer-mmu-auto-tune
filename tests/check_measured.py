@@ -230,7 +230,43 @@ nov["from"]["vendor"] = ""
 check("an empty vendor matches any vendor", goal_with([nov]).matrix(CONFIG, {})[0][(2 - 1) * n] == math.ceil(270.3))
 wrongv = entry(2, 1, clean=231.8, model=M(2, 1))
 wrongv["from"]["vendor"] = "Polymaker"
-check("another vendor does not match", goal_with([wrongv]).matrix(CONFIG, {})[0][(2 - 1) * n] == M(2, 1))
+check("another vendor's same colour: the reading + 20 %, not the bare reading",
+      goal_with([wrongv]).matrix(CONFIG, {})[0][(2 - 1) * n] == min(M(2, 1), math.ceil(270.3 * 1.2)),
+      f"{goal_with([wrongv]).matrix(CONFIG, {})[0][(2 - 1) * n]} vs {270.3 * 1.2:.1f}, model {M(2, 1)}")
+
+# --- close colours (like OrcaSlicer's table: CIEDE2000 up to 5, same material) --------------
+LAD = ["#000000", "#FFFEFE", "#0019FF", "#FF0000", "#FFDE00"]
+
+
+def pla(colours, **kw):
+    k = len(colours)
+    return dict(CONFIG, extruder_colour=colours, filament_type=["PLA"] * k, filament_vendor=["Generic"] * k,
+                **kw) if k == N else None
+
+
+clean = {(a["from"]["colour"], a["to"]["colour"]): a["clean"] for a in
+         [{"from": {"colour": str(e["from"]["colour"])}, "to": {"colour": str(e["to"]["colour"])}, "clean": float(e["clean"])}
+          for e in Goal().lua.eval('(require("baseline"))').values()]}
+near_m, _ = Goal().matrix(pla(LAD), {})
+mod_m, _ = Goal(baseline=False).matrix(pla(LAD), {})
+check("built-in, ladder colours of another brand: each change at least its clean reading + 15 %, at least 95, never above the model",
+      len(clean) == 20 and all(max(95, clean[LAD[a], LAD[b]] * 1.15) <= near_m[a * N + b] <= mod_m[a * N + b]
+                               for a in range(N) for b in range(N) if a != b), str(near_m))
+off_m, _ = Goal().matrix(pla(["#0A0A0A", "#FFFFFF", "#0019FF", "#FF0000", "#FFDE00"]), {})
+check("a slightly different black and white use the same readings",
+      abs(off_m[1] - near_m[1]) <= 3 and off_m[N] == near_m[N], f"{off_m[1]} {near_m[1]}")
+far_m, _ = Goal().matrix(pla(["#303030", "#FFFFFF", "#0019FF", "#FF0000", "#FFDE00"]), {})
+check("a dark grey is not black: its colour group, higher than black's reading", far_m[1] / mod_m[1] > near_m[1] / mod_m[1])
+silk = pla(LAD, filament_settings_id=["Silk PLA"] * N)
+sm, sb = Goal().matrix(silk, {})[0], Goal(baseline=False).matrix(silk, {})[0]
+check("silk keeps its extra purge on a close reading", sb[1] == mod_m[1] or sm[1] > near_m[1], f"{sm[1]} vs {near_m[1]}")
+tint = entry(2, 1, above=200.0, margin=0.0, model=M(2, 1))
+tint["from"]["vendor"] = "Polymaker"
+check("a close colour that never came clean is not lowered", goal_with([tint]).matrix(CONFIG, {})[0][(2 - 1) * n] >= M(2, 1))
+navy = pla(["#0A2989", "#F4EE2A", "#D1D3D5", "#000000", "#C12E1F"])
+nm, nb = Goal().matrix(navy, {})[0], Goal(baseline=False).matrix(navy, {})[0]
+check("navy into light colours is not lowered by black's readings", nm[1] == nb[1] and nm[2] == nb[2], f"{nm[1]} {nm[2]}")
+check("black into light yellow still is", nm[3 * N + 1] < nb[3 * N + 1])
 petg = entry(2, 1, clean=231.8, model=M(2, 1))
 petg["to"]["type"] = "PETG"
 check("another filament type does not match", goal_with([petg]).matrix(CONFIG, {})[0][(2 - 1) * n] == M(2, 1))

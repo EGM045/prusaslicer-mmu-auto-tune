@@ -78,12 +78,12 @@ local function lab_linear(r, g, b)
     return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
 end
 
--- sRGB hex -> CIE L* (0..100) and chroma C* (0..~130), D65 white.
+-- sRGB hex -> CIE L* (0..100), chroma C* (0..~130), a*, b*, D65 white.
 function M.lab(hexstr)
     local r, g, b = M.parse_hex(hexstr)
     if not r then return nil end
     local L, a, bb = lab_linear(linear(r), linear(g), linear(b))
-    return clamp(L, 0, 100), math.sqrt(a * a + bb * bb)
+    return clamp(L, 0, 100), math.sqrt(a * a + bb * bb), a, bb
 end
 
 -- CIEDE2000 colour difference between two L*a*b* colours (1.0 = just noticeable).

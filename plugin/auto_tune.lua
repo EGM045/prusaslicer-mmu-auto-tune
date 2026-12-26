@@ -1,5 +1,5 @@
 -- "MMU Auto-Tune" print goal: colour and material aware purge, per-brand temperatures,
--- full-height wipe tower, outer wall last and tip settings per material (community for PLA). Walls are left to the profile.
+-- wipe tower on, outer wall last and tip settings per material (community for PLA). Walls are left to the profile.
 -- Built by tools/build.py from src/: print goals load no other files, so the
 -- modules are inlined below. Edit src/, not this file.
 
@@ -86,12 +86,12 @@ local function lab_linear(r, g, b)
     return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
 end
 
--- sRGB hex -> CIE L* (0..100) and chroma C* (0..~130), D65 white.
+-- sRGB hex -> CIE L* (0..100), chroma C* (0..~130), a*, b*, D65 white.
 function M.lab(hexstr)
     local r, g, b = M.parse_hex(hexstr)
     if not r then return nil end
     local L, a, bb = lab_linear(linear(r), linear(g), linear(b))
-    return clamp(L, 0, 100), math.sqrt(a * a + bb * bb)
+    return clamp(L, 0, 100), math.sqrt(a * a + bb * bb), a, bb
 end
 
 -- CIEDE2000 colour difference between two L*a*b* colours (1.0 = just noticeable).
@@ -2531,11 +2531,12 @@ end
 
 __modules["baseline"] = function()
 -- Built-in purge ladder readings, used when there are none of your own for the printer.
--- Taken on a Core One with MMU3, 0.4 nozzle, PLA in black, white, blue, red and yellow 
+-- Taken on a Core One with MMU3, 0.4 nozzle, PLA in black, white, blue, red and yellow
 -- (tools/purge_ladder.py, 100/60/30 % and a 50 % follow-up for black into light colours,
--- December 2026). They lower changes by colour group only, with one 20 %
--- step of margin and never below 95 mm3 (src/measured.lua): never as exact readings, so
--- another brand of the same colour is not purged at what these filaments needed.
+-- December 2026). Changes between close colours of PLA use that reading plus 20 %, other
+-- PLA changes are lowered by colour group with one 20 % step of margin, and neither goes
+-- below 95 mm3 (src/measured.lua): never the bare reading, as another brand of the same
+-- colour can need more than these filaments did.
 return {
     {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#000000", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#0019FF", type = "PLA", vendor = "Prusa Polymers"}, clean = 93.3, margin = 0.0, model = 292.0, date = "2026-12-18"},
     {printer = "COREONEMMU3", purging = 80.0, nozzle = "standard", diameter = 0.4, from = {colour = "#0019FF", type = "PLA", vendor = "Prusa Polymers"}, to = {colour = "#000000", type = "PLA", vendor = "Prusa Polymers"}, clean = 44.3, margin = 0.0, model = 115.0, date = "2026-12-18"},
@@ -2579,8 +2580,9 @@ local M = {}
 
 M.DATA = {} -- MEASURED DATA (tools/build.py --measured replaces this line)
 
--- Built-in readings (src/baseline.lua), used only when DATA has none for the printer, and
--- only to lower changes by colour group: never as exact readings of a change.
+-- Built-in readings (src/baseline.lua), used only when DATA has none for the printer: for
+-- changes between close colours of the same material (M.close_filament) and to lower the
+-- others by colour group, both with margin. Never as exact readings of a change.
 M.BASELINE = load_module("baseline")
 
 function M.set(data)
@@ -2606,6 +2608,17 @@ function M.same_filament(f, slot)
     if text(f.type) ~= text(slot.type) then return false end
     local fv, sv = text(f.vendor), text(slot.vendor)
     return fv == "" or sv == "" or fv == sv
+end
+
+-- The measured filament or one close to it: same material, any vendor, and a colour within
+-- close (tune.lua: CIEDE2000 up to M.CLOSE_DE). Another brand's black is still black, but it
+-- is another filament, so its reading gets M.NEAR_MARGIN on top and the floor below.
+function M.close_filament(f, slot, close)
+    if not close or type(f) ~= "table" or type(slot) ~= "table" then return false end
+    local ft, st = text(f.type), text(slot.type)
+    if ft == "" or ft ~= st then return false end
+    local fh, sh = hex(f.colour), hex(slot.colour)
+    return fh ~= nil and sh ~= nil and (fh == sh or close(fh, sh))
 end
 
 local function kind_of(e)
@@ -2680,14 +2693,19 @@ end
 -- Calibrated purge matrix from the model's matrix (flattened, row = old slot).
 --   measured change: clean + margin, raised by the purge strength above 100 % (never lowered by it)
 --   never clean in the test: the larger of the scaled model and the band top + margin
+--   close colours measured (M.close_filament), clean: model x that reading's own clean / model
+--     ratio x NEAR_MARGIN, never below the floor (so a silk or translucent slot keeps its extra)
 --   no measurement: model x scale factor (only ever raised), or model x its colour class's
 --     ratio when the purge ladder showed that whole class clean at less (M.class_ratios)
--- fit (optional): {classify = function(from_hex, to_hex) -> class key or nil, floor = mm3}.
+-- fit (optional): {classify = function(from_hex, to_hex) -> class key or nil, floor = mm3,
+--   close = function(hex, hex) -> true when the colours are close}.
 -- Returns nil when nothing was measured on this printer.
 
 -- Lowering a colour class: one ladder step of margin on top of the worst reading, and at
 -- least this many changes of the class measured clean.
 M.CLASS_STEP = 0.2
+-- Margin on a reading of a close colour or another brand of the same colour.
+M.NEAR_MARGIN = 1.2
 M.CLASS_MIN = 2
 
 -- Ratio (<= 1) the unmeasured changes of each colour class may be purged at. A class is
@@ -2737,12 +2755,13 @@ function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, d
     local k = M.scale(entries)
     local sf = math.max(1, (strength or 100) / 100)
     local classify = fit and fit.classify
+    local close = fit and fit.close
     local floor = fit and tonumber(fit.floor) or 0
     local ratios = M.class_ratios(entries, classify, k)
     local other = 0
     for _, e in ipairs(entries) do if not e.same_nozzle then other = other + 1 end end
     local flat, info = {}, {k = k, entries = #entries, other_nozzle = other, measured = {}, above = {}, classes = ratios,
-        lowered = {}, builtin = builtin}
+        lowered = {}, near = {}, builtin = builtin}
     for from = 1, n do
         for to = 1, n do
             local i = (from - 1) * n + to
@@ -2751,8 +2770,16 @@ function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, d
                 -- This nozzle's own reading of the change when there is one, else the one that
                 -- needs the most purge (a reading never clean outranks one that was).
                 local hit
+                local near -- the close reading that needs the largest share of the model
                 if slots[from] and slots[to] then
                     for _, e in ipairs(entries) do
+                        local m = tonumber(e.model)
+                        if m and m > 0 and M.close_filament(e.from, slots[from], close)
+                            and M.close_filament(e.to, slots[to], close) then
+                            local r = need_of(e) / m * M.NEAR_MARGIN
+                            if not near or r > near.r then near = {r = r} end
+                            if not e.clean then near.tinted = true end
+                        end
                         if not e.class_only and M.same_filament(e.from, slots[from]) and M.same_filament(e.to, slots[to]) then
                             if not hit or (e.same_nozzle and not hit.same_nozzle)
                                 or (e.same_nozzle == hit.same_nozzle
@@ -2768,6 +2795,11 @@ function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, d
                 elseif hit then
                     v = math.max(v * k, need_of(hit) * sf)
                     info.above[#info.above + 1] = {from, to}
+                elseif near and not near.tinted and k == 1 and near.r < 1 and v > floor then
+                    v = math.max(v * near.r, floor)
+                    info.near[#info.near + 1] = {from, to}
+                elseif near and near.tinted then
+                    v = v * math.max(k, near.r)
                 else
                     local key = classify and M.class_key(classify, slots[from], slots[to])
                     local r = key and ratios[key]
@@ -3004,15 +3036,32 @@ end
 -- saturated, C* above 50) or a weak one. Dark sources have their own class because they
 -- bleed into light colours far longer than bright ones: on the first 0.4 ladder black ->
 -- white and black -> yellow tinted at 30 % while blue, red and yellow -> white were sharp.
+-- Dark colours that are not black or grey (navy; chroma above DARK_C) into a light colour are
+-- "deep": the dark readings are all from black, and published purge data for another printer
+-- has navy -> yellow needing about half as much again as black -> yellow, so black's readings
+-- never lower them.
 -- nil when a colour is unknown.
 M.DARK_L = 30
+M.DARK_C = 20
 function M.colour_class(from, to)
     deps()
     local Lf, Cf = model.lab(from)
     local Lt = model.lab(to)
     if not Lf or not Lt then return nil end
     local src = Lf < M.DARK_L and "dark" or ((Lf < 50 or Cf > 50) and "strong" or "weak")
+    if src == "dark" and Lt > 70 and Cf > M.DARK_C then src = "deep" end
     return src .. " into " .. (Lt > 70 and "light" or "dark")
+end
+
+-- Two colours this close (CIEDE2000) share purge readings of the same material: about the
+-- difference between two brands' blacks or whites.
+M.CLOSE_DE = 5
+function M.close_colours(a, b)
+    deps()
+    local L1, _, a1, b1 = model.lab(a)
+    local L2, _, a2, b2 = model.lab(b)
+    if not L1 or not L2 then return false end
+    return model.de2000(L1, a1, b1, L2, a2, b2) <= M.CLOSE_DE
 end
 
 -- The colour model's purge for every pair, calibrated by purge test measurements
@@ -3027,7 +3076,7 @@ local function purge_matrix(config, slots, active, popts)
     local cal, info = measured.calibrate(slots, flat, n, popts.strength,
         type(printer) == "string" and printer or nil, tonumber(purging), popts.nozzle_kind,
         tonumber(slot_list(config, "nozzle_diameter")[1]),
-        {classify = M.colour_class, floor = math.max(popts.floor or model.FLOOR, model.FLOOR)})
+        {classify = M.colour_class, close = M.close_colours, floor = math.max(popts.floor or model.FLOOR, model.FLOOR)})
     local out = cal or flat
     -- Calibration never takes a soluble change below its floor.
     for f = 1, n do
@@ -3059,17 +3108,28 @@ local function calibration_line(info)
         local cls = {}
         for key, r in pairs(info.classes or {}) do cls[#cls + 1] = string.format("%s x %.2f", key, r) end
         table.sort(cls)
-        if #info.lowered == 0 then
+        local parts = {}
+        if #info.near > 0 then
+            parts[1] = string.format("%d change%s from the reading of close colours + 20 %%", #info.near, #info.near == 1 and "" or "s")
+        end
+        if #info.lowered > 0 then
+            parts[#parts + 1] = string.format("%d change%s lowered by colour group (%s)",
+                #info.lowered, #info.lowered == 1 and "" or "s", table.concat(cls, ", "))
+        end
+        if #parts == 0 then
             return "purge: colour model (the built-in purge ladder has no colour group for these changes)"
         end
-        return string.format("purge: %d change%s lowered by colour group from the built-in purge ladder (Core One, PLA; %s)",
-            #info.lowered, #info.lowered == 1 and "" or "s", table.concat(cls, ", "))
+        return "purge, from the built-in purge ladder (Core One, PLA): " .. table.concat(parts, ", ")
     end
     local s = string.format("purge calibrated by %d purge test measurement%s: %d change%s measured, %d never clean in the test, the rest x %.2f",
         info.entries, info.entries == 1 and "" or "s", #info.measured, #info.measured == 1 and "" or "s",
         #info.above, info.k)
     if (info.other_nozzle or 0) > 0 then
         s = s .. string.format(" (%d of them from another nozzle, scaled by the printer's purge setting)", info.other_nozzle)
+    end
+    if #info.near > 0 then
+        s = s .. string.format("; %d change%s from the reading of close colours or another brand, + 20 %%",
+            #info.near, #info.near == 1 and "" or "s")
     end
     local cls = {}
     for key, r in pairs(info.classes or {}) do cls[#cls + 1] = string.format("%s x %.2f", key, r) end
@@ -3308,11 +3368,17 @@ function M.build(config, opts, what)
         local epf = {}
         for i = 1, #slots do epf[i] = false end
         out.external_perimeters_first = epf
-        -- Full-height wipe tower on every layer: with "no sparse layers" the
-        -- nozzle drops down to a short tower between colour changes and can hit
-        -- the print. A full tower costs material but avoids collisions and layer
-        -- shifts. Global print key, so a plain value (a per-slot table is dropped).
-        out.wipe_tower_no_sparse_layers = false
+        -- Sparse tower layers are the profile's own choice: Print Settings > Multi-material >
+        -- Wipe tower > "No sparse layers (EXPERIMENTAL)", off in Prusa's profiles. Off gives
+        -- the full-height tower. On, the tower is only as tall as its colour changes and the
+        -- nozzle drops down beside the print for each one, so the report warns.
+        if try(function() return config:value("wipe_tower_no_sparse_layers") end) == true then
+            local radius = tonumber(try(function() return config:value("extruder_clearance_radius") end))
+            warnings[#warnings + 1] = "No sparse layers (EXPERIMENTAL) is on: for every colour change the nozzle drops down to a "
+                .. "short tower beside the print, and the toolhead can hit the print. Keep the tower "
+                .. (radius and radius > 0 and string.format("at least %g mm (the profile's extruder clearance radius)", radius) or "well")
+                .. " away from every object"
+        end
         -- Tower 0 (auto): the profile's tower with sparse bridges sized to the nozzle
         -- (M.BRIDGE_PER_NOZZLE). Tower 1 (opt-in): a smaller tower body as well.
         -- Each setting only moves toward the compact value, never away from it:
