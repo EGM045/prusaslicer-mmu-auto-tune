@@ -140,14 +140,16 @@ class Goal:
         return py(out), list(py(report).values()), list(py(warnings).values())
 
 
-# What the goal runs with (src/tune.lua M.AUTO): it has no settings, and settings saved in a
-# project by an older version are ignored.
+# What the goal always runs with (src/tune.lua M.AUTO). Its one switch, No sparse layers, is
+# read from the project; settings saved in a project by an older version are ignored.
 AUTO = {"strength": 100, "skip": 0, "tip_step": 0, "tower": 1}
 
 
 def goal_params(configuration):
     layer = configuration.get("macro_overrides", {}).get(GOAL_KEY)
-    return (layer or None), dict(AUTO)
+    saved = ((layer or {}).get("params") or {}).get("no_sparse_layers")
+    on = (saved.get("value") if isinstance(saved, dict) else saved) == 1
+    return (layer or None), dict(AUTO, no_sparse_layers=on)
 
 
 def apply(project, goal):

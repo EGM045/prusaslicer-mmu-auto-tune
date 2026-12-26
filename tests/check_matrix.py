@@ -44,7 +44,7 @@ check("no custom matrix: every slot's minimal purge is raised", len(off.get(KEY,
 own = goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=matrix))
 check("own matrix: no minimal purge is raised", not own.get(KEY), str(own.get(KEY)))
 check("own matrix: temperatures and wall order still set",
-      "external_perimeters_first" in own and "wipe_tower_no_sparse_layers" not in own)
+      "external_perimeters_first" in own and own.get("wipe_tower_no_sparse_layers") is False)
 
 stale = goal(dict(BASE, wiping_volumes_use_custom_matrix=True))
 raised = stale.get(KEY, {})
@@ -57,7 +57,27 @@ check("matrix of the wrong size: every slot raised",
 plain_goal = goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=matrix))
 old_saved = goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=matrix),
                  {"strength": 150, "skip": 34, "tip_step": 2, "tower": 0})
-check("the goal has no settings and ignores settings an older version saved in a project", old_saved == plain_goal)
+check("the goal ignores settings an older version saved in a project", old_saved == plain_goal)
+NS = "wipe_tower_no_sparse_layers"
+sw = goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=matrix), {"no_sparse_layers": 1})
+check("No sparse layers switch: off by default, on when switched on, and nothing else changes",
+      plain_goal.get(NS) is False and sw.get(NS) is True and {k: v for k, v in sw.items() if k != NS}
+      == {k: v for k, v in plain_goal.items() if k != NS})
+prof_on = goal(dict(BASE, wiping_volumes_use_custom_matrix=True, wiping_volumes_matrix=matrix, wipe_tower_no_sparse_layers=True))
+check("switch off beats a profile that has it on", prof_on.get(NS) is False)
+check("anything but 1 leaves it off", all(goal(BASE, {"no_sparse_layers": v}).get(NS) is False for v in (0, 2, -1, "1")))
+with contextlib.redirect_stdout(io.StringIO()):
+    from lupa import LuaRuntime  # noqa: E402
+    lua_info = LuaRuntime(unpack_returned_tuples=True)
+    lua_info.execute((run_modes.BUNDLE / "auto_tune.lua").read_text())
+    prm = [dict(p.items()) for p in lua_info.globals().info.params.values()]
+check("the switch is the only setting, and a whole number: the goal card can't edit any other type",
+      [(p["name"], p["type"], p["default"]) for p in prm] == [("no_sparse_layers", "int", 0)], str(prm))
+import matrix as mxs  # noqa: E402
+check("tools read the switch saved in a project",
+      mxs.goal_params({"macro_overrides": {mxs.GOAL_KEY: {"params": {"no_sparse_layers": {"label": "x", "value": 1}}}}})[1]["no_sparse_layers"] is True
+      and mxs.goal_params({"macro_overrides": {mxs.GOAL_KEY: {"params": {}}}})[1]["no_sparse_layers"] is False
+      and mxs.goal_params({})[1]["no_sparse_layers"] is False)
 import matrix as mxm  # noqa: E402
 check("tools run the goal with the goal's own fixed options",
       mxm.AUTO == {k: v for k, v in run_modes.lua_to_py(Goal().tune.AUTO).items()}, str(mxm.AUTO))

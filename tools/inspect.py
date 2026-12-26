@@ -64,7 +64,7 @@ LABELS = {
     "filament_stamping_distance": ("Tip stamping", "mm", "Tips setting: how far the tip is pushed back toward the nozzle between cooling moves."),
     "filament_ramming_initial_delay": ("Pause before ramming", "s", "Tips setting 2: lets the nozzle cool before the tip forms."),
     "filament_ramming_temperature_delta": ("Ramming temperature change", "°C", ""),
-    "wipe_tower_no_sparse_layers": ("Skip empty tower layers", "", "The profile's choice. Off = full-height tower, so the nozzle never drops onto a short tower."),
+    "wipe_tower_no_sparse_layers": ("Skip empty tower layers", "", "The goal's No sparse layers switch. Off = full-height tower, so the nozzle never drops onto a short tower."),
 }
 
 

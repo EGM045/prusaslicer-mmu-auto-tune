@@ -34,10 +34,16 @@ M.index_traits = index_traits
 -- purges, -1.9 g on a 6-change Benchy, -2.2 g on a 400-change Benchy, -3.8 g on
 -- a 698-change bin (research/v2_design.md section 3).
 M.COMPACT_TOWER = {width = 50, spacing = 100, bridging = 15}
--- What the print goal runs with: it has no settings. Purge at the colour model (or the
+-- What the print goal always runs with (its only setting is no_sparse_layers). Purge at the colour model (or the
 -- purge ladder readings), every loaded slot counted, community tips (each material's own
 -- tips where there is no community setting), the compact tower.
 M.AUTO = {strength = 100, skip = 0, tip_step = 0, tower = 1}
+-- AUTO plus the goal's switch; only 1 turns it on.
+function M.auto(opts)
+    local o = {no_sparse_layers = type(opts) == "table" and opts.no_sparse_layers == 1}
+    for k, v in pairs(M.AUTO) do o[k] = v end
+    return o
+end
 -- Tower 0 (auto, the default): sparse bridges sized to the nozzle as Prusa's own
 -- profiles size them, 25 x the nozzle diameter (Core One and MK4: 10 mm at 0.4;
 -- 0.25 nozzle profiles: 6 mm). A wider nozzle lays wider, thicker lines that span
@@ -544,11 +550,17 @@ function M.build(config, opts, what)
         local epf = {}
         for i = 1, #slots do epf[i] = false end
         out.external_perimeters_first = epf
-        -- Sparse tower layers are the profile's own choice: Print Settings > Multi-material >
-        -- Wipe tower > "No sparse layers (EXPERIMENTAL)", off in Prusa's profiles. Off gives
-        -- the full-height tower. On, the tower is only as tall as its colour changes and the
-        -- nozzle drops down beside the print for each one, so the report warns.
-        if try(function() return config:value("wipe_tower_no_sparse_layers") end) == true then
+        -- Sparse tower layers follow the goal's switch (left to the profile when a caller
+        -- gives none). Off gives the full-height tower. On, the tower is only as tall as its
+        -- colour changes and the nozzle drops down beside the print for each one, so the
+        -- report warns.
+        local no_sparse = opts.no_sparse_layers
+        if no_sparse ~= nil then
+            out.wipe_tower_no_sparse_layers = no_sparse
+        else
+            no_sparse = try(function() return config:value("wipe_tower_no_sparse_layers") end) == true
+        end
+        if no_sparse then
             local radius = tonumber(try(function() return config:value("extruder_clearance_radius") end))
             warnings[#warnings + 1] = "No sparse layers (EXPERIMENTAL) is on: for every colour change the nozzle drops down to a "
                 .. "short tower beside the print, and the toolhead can hit the print. Keep the tower "

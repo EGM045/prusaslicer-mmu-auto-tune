@@ -238,12 +238,15 @@ check("tower 1: report says what changed", any(r.startswith("tower 1 (compact): 
 check("tower 1: purge per slot unchanged",
       o_t1.get("filament_minimal_purge_on_wipe_tower") == o_t0.get("filament_minimal_purge_on_wipe_tower")
       and o_t1.get("filament_purge_multiplier") == o_t0.get("filament_purge_multiplier"))
-check("the tower stays on, and No sparse layers is left to the print profile",
+check("the tower stays on, and No sparse layers is left to the print profile when no switch is given",
       o_t1.get("wipe_tower") is True and "wipe_tower_no_sparse_layers" not in o_t1)
 for on in (True, False):
     o_ns, _, w_ns = g.build(dict(prusa_tower, wipe_tower_no_sparse_layers=on), {"tip_step": 0, "tower": 1})
     check(f"No sparse layers {'on: kept, with a collision warning' if on else 'off: no warning'}; nothing else changes",
           any("toolhead can hit the print" in w for w in w_ns) == on and o_ns == o_t1, str(w_ns)[:200])
+    o_sw, _, w_sw = g.build(dict(prusa_tower, wipe_tower_no_sparse_layers=not on), {"tip_step": 0, "tower": 1, "no_sparse_layers": on})
+    check(f"goal's switch {'on: set, with the warning' if on else 'off: set to off, no warning'}, whatever the profile says",
+          o_sw.get("wipe_tower_no_sparse_layers") is on and any("toolhead can hit the print" in w for w in w_sw) == on, str(w_sw)[:200])
 small_tower = dict(mixed, wipe_tower_width=40.0, wipe_tower_extra_spacing=["100%"] * 5, wipe_tower_bridging=[20.0] * 5)
 o_ts, rep_ts, _ = g.build(small_tower, {"tip_step": 0, "tower": 1})
 check("tower 1 never enlarges a tower that is already smaller", not any(k in o_ts for k in TOWER_KEYS)

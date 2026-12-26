@@ -27,7 +27,7 @@ It's a print goal for PrusaSlicer 3.0 and the Prusa MMU3: one click to turn it o
 2. In **Print Goals**, click **MMU Auto-Tune**.
 3. Slice.
 
-There are no settings. The goal works everything out from your printer profile and slots: the purge for your colours and nozzle, the tips for each material, and the smallest stable tower for your nozzle. Slots the print doesn't use: remove them in **Edit extruders**, or use the [purge matrix](#faster-prints-purge-matrix-optional), so their colour doesn't raise the purge. Projects saved with an older version's settings are tuned the same way; the old settings are ignored.
+There is one switch, [No sparse layers](#no-sparse-layers-experimental), off by default. The goal works everything else out from your printer profile and slots: the purge for your colours and nozzle, the tips for each material, and the smallest stable tower for your nozzle. Slots the print doesn't use: remove them in **Edit extruders**, or use the [purge matrix](#faster-prints-purge-matrix-optional), so their colour doesn't raise the purge. Projects saved with an older version's settings are tuned the same way; the old settings are ignored.
 
 ## What it changes
 
@@ -77,7 +77,7 @@ Measured on PrusaSlicer 3.0 beta1 with the purge matrix: 1.9 g less on a 4-colou
 
 ### No sparse layers (experimental)
 
-By default the tower prints on every layer, so it is as tall as the print. PrusaSlicer's own option **Print Settings > Multi-material > Wipe tower > No sparse layers (EXPERIMENTAL)** skips the layers without a colour change. The goal leaves that option as you set it (up to 1.2.0 it forced it off). On a 5-colour Benchy with 35 changes it took the print from 32.5 g to 20.6 g and 2h30 to 2h18.
+By default the tower prints on every layer, so it is as tall as the print. The goal's switch **No sparse layers (EXPERIMENTAL): 0 off, 1 on** skips the layers without a colour change. It is 0 (off) by default. It sets PrusaSlicer's own option of the same name (Print Settings > Multi-material > Wipe tower), so while the goal is on, the goal's switch decides and not that checkbox. On a 5-colour Benchy with 35 changes it took the print from 32.5 g to 20.6 g and 2h30 to 2h18.
 
 **It can crash the toolhead into the print.** For every colour change the nozzle drops beside the print to reach the short tower, 32 mm on that Benchy, and PrusaSlicer does not check for a collision. Move the tower at least 75 mm from every object (the Core One profile's extruder clearance radius), look at the travel moves in the preview, and watch the first print. The last unload at the end of the print happens at full height, above the short tower, so expect a string or blob there.
 
