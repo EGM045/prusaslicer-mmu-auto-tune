@@ -102,8 +102,8 @@ check("a Core One reading named COREONEMMU3 is used where the profile says COREO
 check("printer family drops only the MMU suffix", goal_with([entry(2, 1, clean=150.0, margin=0.0, model=M(2, 1),
       printer="MK4MMU3")]).matrix(dict(CONFIG, printer_model="COREONE"), {})[0] == model)
 hf = goal_with([entry(2, 1, clean=34.0, model=M(2, 1), purging=240)])
-check("a measurement where the profile purged 240 is scaled to this profile's 80 (x 1/3)",
-      hf.matrix(CONFIG, {})[0][(2 - 1) * n] == math.ceil((34.0 + 38.5) * 80 / 240 - 1e-6),
+check("a reading is used as printed, whatever the profile's purge setting was (240 here, 80 now)",
+      hf.matrix(CONFIG, {})[0][(2 - 1) * n] == math.ceil(34.0 + 38.5),
       str(hf.matrix(CONFIG, {})[0][(2 - 1) * n]))
 
 # --- measured, clean ------------------------------------------------------------------
@@ -311,11 +311,11 @@ check("released build carries no measurements", "M.DATA = {} -- MEASURED DATA" i
 check("strings are byte-escaped in the build", build.lua_literal('a"\\é') == '"a\\034\\092\\195\\169"', build.lua_literal('a"\\é'))
 
 # --- nozzle: standard or High Flow, as the printer profile says ---------------------------
-# Prusa's CHT nozzle is its high-flow nozzle; PrusaSlicer 3 purges HF like the standard
-# nozzle. One ladder serves every nozzle: readings scale by the profile's purge setting, and a
-# reading from the nozzle in use comes before one from another nozzle.
+# Prusa's CHT nozzle is its high-flow nozzle. Its MMU3 presets purge three times as much there
+# (base 240, standard 80): readings are never scaled by that, and a standard nozzle's reading
+# never lowers a High Flow purge. A reading from the nozzle in use comes before another's.
 hf_cfg = dict(CONFIG, nozzle_high_flow=[True] * 5)
-check("HF profile: same purge as the standard nozzle (as PrusaSlicer 3's presets)", Goal(baseline=False).matrix(hf_cfg, {})[0] == model)
+check("HF profile: same colour model as the standard nozzle", Goal(baseline=False).matrix(hf_cfg, {})[0] == model)
 check("nozzle kind from the profile: nozzle_high_flow, or an old HF purging base of 240",
       Goal().nozzle(hf_cfg)[0] == "hf" and Goal().nozzle(dict(CONFIG, multimaterial_purging=240))[0] == "hf"
       and Goal().nozzle(CONFIG) == ("standard", "printer profile"))
@@ -324,7 +324,31 @@ e_hf = entry(2, 1, clean=120.0, margin=0.0, model=M(2, 1), nozzle="hf")
 g = goal_with([e_hf])
 check("an HF measurement is used on an HF profile", g.matrix(hf_cfg, {})[0][(2 - 1) * n] == 120)
 check("an HF measurement is used on a standard profile with the same purge setting", g.matrix(CONFIG, {})[0][(2 - 1) * n] == 120)
-check("a standard measurement is used on an HF profile", goal_with([e21]).matrix(hf_cfg, {})[0][(2 - 1) * n] == math.ceil(270.3))
+check("a standard measurement never lowers an HF profile", goal_with([e21]).matrix(hf_cfg, {})[0] == model)
+e21_hi = entry(2, 1, clean=M(2, 1) + 50.0, margin=0.0, model=M(2, 1))
+check("a standard measurement above the model still raises an HF profile",
+      goal_with([e21_hi]).matrix(hf_cfg, {})[0][(2 - 1) * n] >= M(2, 1) + 50)
+hf240 = dict(hf_cfg, multimaterial_purging=240, printer_model="COREONE")
+real = ["#FBE200", "#EBF7FF", "#000000", "#3EC0FF", "#E60000"]  # a real project: Inland PLA on a 0.4 High Flow
+for cname, cc in (("test colours", hf240), ("Inland PLA", dict(hf240, extruder_colour=real, filament_colour=real))):
+    check(f"built-in readings on Prusa's HF profile (purge base 240), {cname}: exactly the colour model, not tripled",
+          Goal().matrix(cc, {})[0] == Goal(baseline=False).matrix(cc, {})[0])
+gg = Goal()
+gg.matrix(hf240, {})
+check("built-in readings on HF: the report says why nothing is lowered",
+      "standard nozzle" in (gg.last_calibration or ""), str(gg.last_calibration))
+check("the profile's purge base changes no purge (80 or 240)",
+      Goal().matrix(dict(hf_cfg, multimaterial_purging=80), {})[0] == Goal().matrix(dict(hf_cfg, multimaterial_purging=240), {})[0]
+      and Goal().matrix(dict(CONFIG, multimaterial_purging=140), {})[0] == bl)
+hf_ladder = [entry(a, b, clean=0.4 * M(a, b), margin=0.0, model=M(a, b), nozzle="hf", purging=240) for a, b in ((2, 1), (3, 1), (4, 1))]
+hl = goal_with(hf_ladder).matrix(hf240, {})[0]
+check("an HF ladder lowers the HF purge: exact readings, no scaling",
+      all(hl[(a - 1) * n] == math.ceil(0.4 * M(a, 1) - 1e-6) for a in (2, 3, 4)), str([hl[(a - 1) * n] for a in (2, 3, 4)]))
+near = [entry(2, 1, clean=0.4 * M(2, 1), margin=0.0, model=M(2, 1), nozzle=k) for k in ("hf", "standard")]
+other_vendor = dict(hf240, filament_vendor=["Another"] * 5)
+check("close colours on HF: lowered by an HF reading, not by a standard one",
+      goal_with(near[:1]).matrix(other_vendor, {})[0][(2 - 1) * n] < M(2, 1)
+      and goal_with(near[1:]).matrix(other_vendor, {})[0] == Goal(baseline=False).matrix(other_vendor, {})[0])
 both = goal_with([e21, e_hf])
 check("both nozzles measured: the HF profile uses its own reading", both.matrix(hf_cfg, {})[0][(2 - 1) * n] == 120)
 check("both nozzles measured: the standard profile uses its own reading",
@@ -338,9 +362,9 @@ check("an old measurement with no nozzle counts as standard", goal_with([e21]).m
 out, report, _ = quiet(Goal().build, hf_cfg, {})
 check("goal reports the nozzle", any(r == "nozzle: High Flow nozzle (printer profile: high flow nozzle)" for r in report), str(report[:2]))
 out, report, _ = quiet(goal_with([e21]).build, dict(hf_cfg, nozzle_diameter=[0.6] * 5), {})
-check("goal on an HF 0.6 with standard 0.4 readings: uses them and says they are from another nozzle",
+check("goal on an HF 0.6 with standard 0.4 readings: says they are from another nozzle and never lower it",
       any(r == "nozzle: 0.6 mm High Flow nozzle (printer profile: high flow nozzle)" for r in report)
-      and any("calibrated" in r and "1 of them from another nozzle, scaled by the printer's purge setting" in r for r in report),
+      and any("calibrated" in r and "1 of them from another nozzle; a standard nozzle's reading never lowers a High Flow purge" in r for r in report),
       str(report[:3]))
 out, report, _ = quiet(goal_with([entry(2, 1, clean=34.0, model=M(2, 1), printer="MK4MMU3")]).build, CONFIG, {})
 check("goal with readings from another printer only: says so and uses the colour model",

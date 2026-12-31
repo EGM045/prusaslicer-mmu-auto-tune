@@ -91,7 +91,7 @@ python3 -I tools/purge_ladder.py project.3mf  # a saved project instead
 python3 -I tools/purge_ladder.py --slots 1234 --tips 2   # choose the slots, or test tip setting 2
 ```
 
-With no project it reads the one open in PrusaSlicer (its autosave) and the printer you have selected, so the prints are made for your nozzle (standard or High Flow, and its size) and your filaments. It stops if the slots still have PrusaSlicer's default colours: set each slot's colour to the filament loaded first. The files are `out/purge_ladder-100.3mf` and so on. One ladder serves every nozzle on the printer: the readings record the printer profile's purge setting (Purging volume, `multimaterial_purging`) and are scaled by it on another nozzle, the same way PrusaSlicer sets the purge per nozzle. PrusaSlicer 3 gives the Core One MMU3 the same 80 mm³ on the 0.4, 0.4 High Flow and 0.6 High Flow nozzles, so one ladder's readings apply to all three as they are. Readings taken on the nozzle you print with come first when there are both.
+With no project it reads the one open in PrusaSlicer (its autosave) and the printer you have selected, so the prints are made for your nozzle (standard or High Flow, and its size) and your filaments. It stops if the slots still have PrusaSlicer's default colours: set each slot's colour to the filament loaded first. The files are `out/purge_ladder-100.3mf` and so on. Readings are used as printed on every nozzle size, with one exception: a standard nozzle's reading never lowers the purge of a High Flow nozzle, because Prusa's profiles purge more there and no ladder has shown that less is clean. For lower purge on a High Flow nozzle, print the ladder on it. Readings taken on the nozzle you print with come first when there are both.
 
 By default it tests every slot of the most common filament type (a PLA and a PETG slot don't bond well) and only the changes whose purge is above 130 mm³. The rest start near the colour model's floor of 95 mm³ (into black, or white into a colour), though a 0.4 ladder found them sharp at about 44 mm³, the least PrusaSlicer purges there; `--above 0` tests them all. When those can't be printed one after another on their own, the ladder adds the cheapest linking changes. They are purged at the full colour model in every print, shown as "filler, not read" on the sheet, and never recorded.
 
@@ -111,9 +111,9 @@ The test files have MMU Auto-Tune turned off, because it would change the purge;
 
 ### What the readings do
 
-Until you have readings of your own for your printer, the goal uses the built-in ones (`src/baseline.lua`, Core One, PLA), for close colours and by colour group, as described in the last points below. Your own readings replace them.
+Until you have readings of your own for your printer, the goal uses the built-in ones (`src/baseline.lua`, Core One, PLA, standard nozzle), for close colours and by colour group, as described in the last points below. On a High Flow nozzle they lower nothing, so the goal uses the colour model. Your own readings replace them.
 
-The results go to `local/measurements.json`, kept for your printer and the two filaments (colour, type, vendor), so they apply as read to any project with the same filaments (another brand, or a close colour, gets the reading plus 20 %, at least 95 mm³) and to every nozzle on that printer (scaled by its purge setting, see above). `tools/matrix.py` uses that file from then on:
+The results go to `local/measurements.json`, kept for your printer and the two filaments (colour, type, vendor), so they apply as read to any project with the same filaments (another brand, or a close colour, gets the reading plus 20 %, at least 95 mm³) and to every nozzle on that printer (a standard nozzle's reading never lowers a High Flow purge, see above). `tools/matrix.py` uses that file from then on:
 
 - **A change that printed sharp** gets the smallest purge from which it was sharp at every bigger purge too. Nothing is added: the ladder purged exactly as a normal print does.
 - **Sharp at the smallest purge tested** means it may need even less: `calibrate.py` gives the command for a ladder with smaller purges.

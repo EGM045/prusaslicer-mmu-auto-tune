@@ -3,9 +3,10 @@
 -- tools/build.py --measured fills DATA, and tools/matrix.py --measured sets it.
 --
 -- Each entry is one colour change measured on one printer:
---   printer, purging: printer_model and multimaterial_purging when measured (readings scale by
---     the current purging / this one, so one ladder serves every nozzle of the printer)
---   nozzle: "standard" or "hf", from the printer profile (missing: hf when purging is 200 or more, else standard)
+--   printer, purging: printer_model and multimaterial_purging when measured (purging is only a
+--     record: a reading is the filament really purged, so it is never scaled by the profile)
+--   nozzle: "standard" or "hf", from the printer profile (missing: hf when purging is 200 or more, else standard).
+--     A standard nozzle's reading never lowers a High Flow nozzle's purge
 --   diameter: nozzle diameter (mm); a missing one matches any
 --   from, to: {colour = "#RRGGBB", type = "PLA", vendor = "..."}
 --   clean: purge (mm3) at the first layer of the band that looked clean, or nil
@@ -70,30 +71,25 @@ function M.printer_family(model)
     return (model:upper():gsub("%s", ""):gsub("MMU%d*$", ""))
 end
 
--- Entries measured on this printer, with any nozzle (a printer or purging that is unknown
--- matches). One purge ladder serves every nozzle: the printer profile's purge setting
--- (multimaterial_purging) is what sets the purge for a nozzle, so a reading taken where it
--- was e.purging is scaled by purging / e.purging here (PrusaSlicer 3 gives the Core One
--- MMU3 80 on every nozzle: factor 1). Each entry comes back as a copy with
--- same_nozzle = true when it was measured on this nozzle kind and diameter.
-local function printer_entries(list, printer, purging, nozzle, diameter, class_only)
+-- Entries measured on this printer, with any nozzle (an unknown printer matches). Readings are
+-- used as printed: the profile's purge setting (multimaterial_purging) is not a measure of what
+-- a colour needs. Prusa's profiles have it at 80 on standard nozzles and 240 on High Flow ones,
+-- and scaling by it tripled every reading there. Each entry comes back as a copy with
+-- same_nozzle = true when it was measured on this nozzle kind and diameter, and
+-- raise_only = true when it is a standard nozzle's reading and this is a High Flow nozzle:
+-- no High Flow print has shown that the lower purge is clean, so it can only raise the purge.
+local function printer_entries(list, printer, nozzle, diameter, class_only)
     local out = {}
     for _, e in ipairs(list) do
         local p_ok = not e.printer or e.printer == "" or not printer or printer == ""
             or M.printer_family(e.printer) == M.printer_family(printer)
         if p_ok and (e.clean or e.above) then
-            local f = 1
-            if tonumber(e.purging) and tonumber(e.purging) > 0 and tonumber(purging) and purging > 0 then
-                f = purging / tonumber(e.purging)
-            end
             local c = {}
             for k, v in pairs(e) do c[k] = v end
-            c.clean = e.clean and e.clean * f
-            c.above = e.above and e.above * f
-            c.margin = (e.margin or 0) * f
-            c.factor = f
+            c.margin = e.margin or 0
             local d_ok = not tonumber(e.diameter) or not diameter or math.abs(tonumber(e.diameter) - diameter) < 0.01
             c.same_nozzle = d_ok and (not nozzle or kind_of(e) == nozzle)
+            c.raise_only = (nozzle == "hf" and kind_of(e) ~= "hf") or nil
             c.class_only = class_only or nil
             out[#out + 1] = c
         end
@@ -102,10 +98,10 @@ local function printer_entries(list, printer, purging, nozzle, diameter, class_o
 end
 
 -- Your readings for this printer; when there are none, the built-in ones (class_only).
-function M.for_printer(printer, purging, nozzle, diameter)
-    local own = printer_entries(M.DATA, printer, purging, nozzle, diameter, false)
+function M.for_printer(printer, nozzle, diameter)
+    local own = printer_entries(M.DATA, printer, nozzle, diameter, false)
     if #own > 0 then return own, false end
-    return printer_entries(M.BASELINE or {}, printer, purging, nozzle, diameter, true), true
+    return printer_entries(M.BASELINE or {}, printer, nozzle, diameter, true), true
 end
 
 local function need_of(e)
@@ -128,6 +124,7 @@ end
 
 -- Calibrated purge matrix from the model's matrix (flattened, row = old slot).
 --   measured change: clean + margin, raised by the purge strength above 100 % (never lowered by it)
+--   measured on a standard nozzle, High Flow nozzle now: the larger of that and the model
 --   never clean in the test: the larger of the scaled model and the band top + margin
 --   close colours measured (M.close_filament), clean: model x that reading's own clean / model
 --     ratio x NEAR_MARGIN, never below the floor (so a silk or translucent slot keeps its extra)
@@ -169,7 +166,7 @@ function M.class_ratios(entries, classify, k)
         if key then
             if not e.clean then
                 tinted[key] = true
-            elseif m and m > 0 then
+            elseif m and m > 0 and not e.raise_only then
                 local r = need_of(e) / m
                 worst[key] = math.max(worst[key] or 0, r)
                 count[key] = (count[key] or 0) + 1
@@ -185,8 +182,8 @@ function M.class_ratios(entries, classify, k)
     return out
 end
 
-function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, diameter, fit)
-    local entries, builtin = M.for_printer(printer, purging, nozzle, diameter)
+function M.calibrate(slots, model_flat, n, strength, printer, nozzle, diameter, fit)
+    local entries, builtin = M.for_printer(printer, nozzle, diameter)
     if #entries == 0 then return nil end
     local k = M.scale(entries)
     local sf = math.max(1, (strength or 100) / 100)
@@ -194,9 +191,12 @@ function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, d
     local close = fit and fit.close
     local floor = fit and tonumber(fit.floor) or 0
     local ratios = M.class_ratios(entries, classify, k)
-    local other = 0
-    for _, e in ipairs(entries) do if not e.same_nozzle then other = other + 1 end end
-    local flat, info = {}, {k = k, entries = #entries, other_nozzle = other, measured = {}, above = {}, classes = ratios,
+    local other, raise_only = 0, 0
+    for _, e in ipairs(entries) do
+        if not e.same_nozzle then other = other + 1 end
+        if e.raise_only then raise_only = raise_only + 1 end
+    end
+    local flat, info = {}, {k = k, entries = #entries, other_nozzle = other, raise_only = raise_only, measured = {}, above = {}, classes = ratios,
         lowered = {}, near = {}, builtin = builtin}
     for from = 1, n do
         for to = 1, n do
@@ -213,8 +213,10 @@ function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, d
                         if m and m > 0 and M.close_filament(e.from, slots[from], close)
                             and M.close_filament(e.to, slots[to], close) then
                             local r = need_of(e) / m * M.NEAR_MARGIN
-                            if not near or r > near.r then near = {r = r} end
+                            near = near or {r = 0}
+                            near.r = math.max(near.r, r)
                             if not e.clean then near.tinted = true end
+                            if e.raise_only then near.raise_only = true end
                         end
                         if not e.class_only and M.same_filament(e.from, slots[from]) and M.same_filament(e.to, slots[to]) then
                             if not hit or (e.same_nozzle and not hit.same_nozzle)
@@ -225,13 +227,16 @@ function M.calibrate(slots, model_flat, n, strength, printer, purging, nozzle, d
                         end
                     end
                 end
-                if hit and hit.clean then
+                if hit and hit.clean and hit.raise_only then
+                    v = math.max(v * k, need_of(hit) * sf)
+                    info.measured[#info.measured + 1] = {from, to}
+                elseif hit and hit.clean then
                     v = need_of(hit) * sf
                     info.measured[#info.measured + 1] = {from, to}
                 elseif hit then
                     v = math.max(v * k, need_of(hit) * sf)
                     info.above[#info.above + 1] = {from, to}
-                elseif near and not near.tinted and k == 1 and near.r < 1 and v > floor then
+                elseif near and not near.tinted and not near.raise_only and k == 1 and near.r < 1 and v > floor then
                     v = math.max(v * near.r, floor)
                     info.near[#info.near + 1] = {from, to}
                 elseif near and near.tinted then

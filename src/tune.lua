@@ -177,10 +177,10 @@ local function trait_list(t)
 end
 
 -- The nozzle, as the printer profile in PrusaSlicer says: "hf" for a High Flow
--- profile (Prusa's CHT nozzle is its high-flow nozzle), else "standard". The purge
--- is the same for both, as in Prusa's PrusaSlicer 3 presets (base 80, PLA 81.25 %;
--- only the ramming differs). The kind keeps purge test readings of one nozzle from
--- being used on the other.
+-- profile (Prusa's CHT nozzle is its high-flow nozzle), else "standard". The colour
+-- model is the same for both. Prusa's MMU3 presets purge three times as much on High Flow
+-- (base 240 instead of 80), so a standard nozzle's readings never lower a High Flow purge
+-- (src/measured.lua).
 M.NOZZLE_LABEL = {standard = "standard nozzle", hf = "High Flow nozzle"}
 
 -- Prusa's default extruder colours for MMU3 printer profiles (PrusaResearch 2.5.18.ini,
@@ -254,9 +254,8 @@ local function purge_matrix(config, slots, active, popts)
     local colours, infos = slot_inputs(slots)
     local flat, n = model.matrix(colours, active, popts, infos)
     local printer = try(function() return config:value("printer_model") end)
-    local purging = try(function() return config:value("multimaterial_purging") end)
     local cal, info = measured.calibrate(slots, flat, n, popts.strength,
-        type(printer) == "string" and printer or nil, tonumber(purging), popts.nozzle_kind,
+        type(printer) == "string" and printer or nil, popts.nozzle_kind,
         tonumber(slot_list(config, "nozzle_diameter")[1]),
         {classify = M.colour_class, close = M.close_colours, floor = math.max(popts.floor or model.FLOOR, model.FLOOR)})
     local out = cal or flat
@@ -298,6 +297,9 @@ local function calibration_line(info)
             parts[#parts + 1] = string.format("%d change%s lowered by colour group (%s)",
                 #info.lowered, #info.lowered == 1 and "" or "s", table.concat(cls, ", "))
         end
+        if #parts == 0 and (info.raise_only or 0) > 0 then
+            return "purge: colour model (the built-in purge ladder was printed on a standard nozzle, so it doesn't lower the purge of a High Flow one)"
+        end
         if #parts == 0 then
             return "purge: colour model (the built-in purge ladder has no colour group for these changes)"
         end
@@ -307,7 +309,8 @@ local function calibration_line(info)
         info.entries, info.entries == 1 and "" or "s", #info.measured, #info.measured == 1 and "" or "s",
         #info.above, info.k)
     if (info.other_nozzle or 0) > 0 then
-        s = s .. string.format(" (%d of them from another nozzle, scaled by the printer's purge setting)", info.other_nozzle)
+        s = s .. string.format(" (%d of them from another nozzle%s)", info.other_nozzle,
+            (info.raise_only or 0) > 0 and "; a standard nozzle's reading never lowers a High Flow purge" or "")
     end
     if #info.near > 0 then
         s = s .. string.format("; %d change%s from the reading of close colours or another brand, + 20 %%",
